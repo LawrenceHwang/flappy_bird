@@ -1,3 +1,4 @@
+import { getReachableGapRange } from '../engine/Physics';
 import {
   GAME_HEIGHT,
   GAME_WIDTH,
@@ -22,6 +23,13 @@ export class PipeManager {
   private spawnTimer: number = 0;
   private pipeSpacing: number = 200;
   private initialSpawnProgress: number = 0;
+  private lastGapY: number | null = null;
+  private referenceSpeed: number = 3;
+
+  /** Base (un-slowed) scroll speed, used for gap reachability. */
+  setReferenceSpeed(speed: number): void {
+    this.referenceSpeed = Math.max(0.1, speed);
+  }
 
   /**
    * Tick all active pipes forward and handle spawning / recycling.
@@ -74,9 +82,19 @@ export class PipeManager {
     oscillationRange: number,
   ): void {
     const playableHeight = GAME_HEIGHT - GROUND_HEIGHT;
-    const minGapY = MIN_PIPE_HEIGHT + gapSize / 2;
-    const maxGapY = playableHeight - MIN_PIPE_HEIGHT - gapSize / 2;
-    const gapY = randomRange(minGapY, maxGapY);
+    // Keep oscillating pipes inside bounds for their whole motion.
+    const margin = moving ? oscillationRange : 0;
+    let minGapY = MIN_PIPE_HEIGHT + gapSize / 2 + margin;
+    let maxGapY = playableHeight - MIN_PIPE_HEIGHT - gapSize / 2 - margin;
+    if (minGapY > maxGapY) {
+      minGapY = playableHeight / 2;
+      maxGapY = playableHeight / 2;
+    }
+    const previous = this.lastGapY ?? playableHeight / 2;
+    const framesBetween = this.pipeSpacing / this.referenceSpeed;
+    const range = getReachableGapRange(previous, framesBetween, gapSize, margin, minGapY, maxGapY);
+    const gapY = randomRange(range.min, range.max);
+    this.lastGapY = gapY;
     const spawnX = GAME_WIDTH + SPAWN_MARGIN;
 
     const pipe = this.pool.pop();
@@ -124,6 +142,7 @@ export class PipeManager {
     }
     this.activePipes.length = 0;
     this.spawnTimer = this.initialSpawnProgress;
+    this.lastGapY = null;
   }
 
   // ---- internals -------------------------------------------------------

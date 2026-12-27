@@ -1,3 +1,4 @@
+import { getPipeHitboxes } from '../engine/Physics';
 import { artAssets } from '../graphics/assets';
 import {
   GAME_HEIGHT,
@@ -7,6 +8,9 @@ import {
   PIPE_WIDTH,
 } from '../utils/constants';
 import type { AABB } from '../utils/types';
+
+/** Transparent vertical padding inside pipe-cap.svg at rendered cap height. */
+const CAP_ART_INSET = 4;
 
 export class Pipe {
   public x: number;
@@ -56,6 +60,11 @@ export class Pipe {
 
     this.renderSection(ctx, this.x, 0, this.width, topHeight, 'top');
     this.renderSection(ctx, this.x, bottomY, this.width, bottomHeight, 'bottom');
+  }
+
+  /** All collision boxes (bodies + caps) for this pipe pair. */
+  getHitboxes(): AABB[] {
+    return getPipeHitboxes(this.x, this.width, this.gapY, this.gapSize, GAME_HEIGHT - GROUND_HEIGHT);
   }
 
   getTopHitbox(): AABB {
@@ -111,9 +120,11 @@ export class Pipe {
     const capHeight = PIPE_CAP_HEIGHT + 14;
     const capX = x - PIPE_CAP_OVERHANG - 8;
     const capW = w + (PIPE_CAP_OVERHANG + 8) * 2;
-    const capY = position === 'top' ? y + h - capHeight : y;
-    const bodyY = position === 'top' ? y : y + capHeight - 6;
-    const bodyHeight = Math.max(0, h - capHeight + 6);
+    // Shift the cap toward the gap so its visible edge sits exactly on the
+    // hitbox edge, and extend the body under the cap so there is no seam.
+    const capY = position === 'top' ? y + h - capHeight + CAP_ART_INSET : y - CAP_ART_INSET;
+    const bodyY = position === 'top' ? y : y + capHeight - 16;
+    const bodyHeight = Math.max(0, position === 'top' ? h - capHeight + 12 : h - capHeight + 16);
 
     ctx.save();
     ctx.shadowColor = 'rgba(11, 18, 28, 0.36)';
