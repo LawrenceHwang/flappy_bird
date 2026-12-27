@@ -1,29 +1,44 @@
 import { AudioManager } from '../audio/AudioManager';
+import { approachExp, ellipseIntersectsAABB } from '../engine/Physics';
 import { Background } from '../entities/Background';
-import { Bird } from '../entities/Bird';
+import { Bird, type BirdCollider, type DeathCause } from '../entities/Bird';
 import { ParticleEmitter } from '../entities/Particles';
+import type { Pipe } from '../entities/Pipe';
 import { PipeManager } from '../entities/PipeManager';
 import { RewardManager } from '../entities/RewardManager';
 import { COLORS } from '../utils/colors';
 import {
+  AUTO_FLAP_ON_START,
   BIRD_X,
+  DEAD_INPUT_LOCKOUT,
+  DEATH_MAX_DURATION,
+  DEATH_MIN_DURATION,
   DEATH_PARTICLE_COUNT,
   FLAP_PARTICLE_COUNT,
+  FLASH_DECAY_RATE,
   GAME_HEIGHT,
   GAME_WIDTH,
   GROUND_HEIGHT,
+  HIT_STOP_DURATION,
   MULTIPLIER_DURATION,
+  RESUME_COUNTDOWN_DURATION,
   REWARD_PARTICLE_COUNT,
   SCORE_MULTIPLIER_2X,
   SCORE_MULTIPLIER_3X,
+  SHAKE_DEATH_INTENSITY,
+  SHAKE_DURATION,
+  SHAKE_SHIELD_INTENSITY,
   SHIELD_DURATION,
+  SHIELD_GRACE_DURATION,
+  SHIELD_HIT_STOP_DURATION,
   SHRINK_DURATION,
+  SHRINK_EASE_RATE,
   SHRINK_FACTOR,
   SLOWMO_DURATION,
+  SLOWMO_EASE_RATE,
   SLOWMO_FACTOR,
   START_COUNTDOWN_DURATION,
 } from '../utils/constants';
-import { aabbOverlap } from '../utils/math';
 import type {
   ActiveReward,
   BirdSkin,
@@ -111,6 +126,16 @@ export class GameScene implements Scene {
   private deathTimer = 0;
   private gameTime = 0;
   private countdownRemaining = 0;
+  private ended = false;
+  private hasStartedOnce = false;
+  private deadTime = 0;
+  private hitStop = 0;
+  private shakeTime = 0;
+  private shakeIntensity = 0;
+  private flashAlpha = 0;
+  private invulnerable = 0;
+  private speedMult = 1;
+  private reducedMotion = false;
 
   // Rewards
   private activeRewards: ActiveReward[] = [];
@@ -131,9 +156,11 @@ export class GameScene implements Scene {
 
   // Bound listeners
   private onMouseMove: ((e: MouseEvent) => void) | null = null;
-  private onMouseClick: ((e: MouseEvent) => void) | null = null;
+  private onMouseDown: ((e: MouseEvent) => void) | null = null;
   private onTouchStart: ((e: TouchEvent) => void) | null = null;
   private onKeyDown: ((e: KeyboardEvent) => void) | null = null;
+  private onVisibilityChange: (() => void) | null = null;
+  private onWindowBlur: (() => void) | null = null;
 
   constructor(
     mode: GameMode,
@@ -162,10 +189,11 @@ export class GameScene implements Scene {
   enter(): void {
     this.bird = new Bird(this.birdSkin);
     this.bird.x = BIRD_X;
-    this.bird.y = GAME_HEIGHT / 2;
+    this.bird.setHoverBase((GAME_HEIGHT - GROUND_HEIGHT) / 2);
     this.pipeManager = new PipeManager();
     this.pipeManager.setPipeSpacing(this.difficulty.pipeSpacing);
     this.pipeManager.setInitialSpawnProgress(this.difficulty.initialSpawnProgress);
+    this.pipeManager.setReferenceSpeed(this.difficulty.scrollSpeed);
     this.background = new Background();
     this.particles = new ParticleEmitter();
 
@@ -183,6 +211,16 @@ export class GameScene implements Scene {
     this.deathTimer = 0;
     this.gameTime = 0;
     this.countdownRemaining = 0;
+    this.ended = false;
+    this.hasStartedOnce = false;
+    this.deadTime = 0;
+    this.hitStop = 0;
+    this.shakeTime = 0;
+    this.shakeIntensity = 0;
+    this.flashAlpha = 0;
+    this.invulnerable = 0;
+    this.speedMult = 1;
+    this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     this.pauseSelectedIndex = 0;
     this.hud = new HUD();
 
@@ -220,8 +258,8 @@ export class GameScene implements Scene {
       case 'confirm':
         if (this.state === 'ready') {
           this.startCountdown();
-        } else if (this.state === 'dead') {
-          this.onGameOver(this.score);
+        } else if (this.state === 'dead' && this.deadTime >= DEAD_INPUT_LOCKOUT) {
+          this.finishRun();
         }
         break;
     }
@@ -233,45 +271,61 @@ export class GameScene implements Scene {
 
   /** Advance one simulation frame. */
   update(dt: number): void {
-    if (this.paused || this.state === 'ready') return;
+    if (this.paused) return;
+    this.tickEffects(dt);
+
+    if (this.state === 'ready') {
+      this.bird.idle(dt);
+      return;
+    }
 
     if (this.state === 'countdown') {
+      if (!this.hasStartedOnce) this.bird.idle(dt);
       this.countdownRemaining -= dt;
       if (this.countdownRemaining <= 0) {
         this.countdownRemaining = 0;
         this.state = 'playing';
+        if (!this.hasStartedOnce) {
+          this.hasStartedOnce = true;
+          if (AUTO_FLAP_ON_START) this.flapBird();
+        }
       }
       return;
     }
 
-    // Dying animation
+    if (this.hitStop > 0) {
+      this.hitStop -= dt;
+      return;
+    }
+
     if (this.state === 'dying') {
       this.deathTimer += dt;
       this.bird.update(dt, this.difficulty.gravityMultiplier);
       this.particles.update(dt);
-      if (this.deathTimer > 1.5) {
+      const settled = this.bird.isGrounded && this.deathTimer >= DEATH_MIN_DURATION;
+      if (settled || this.deathTimer >= DEATH_MAX_DURATION) {
         this.state = 'dead';
+        this.deadTime = 0;
       }
       return;
     }
 
-    if (this.state === 'dead') return;
+    if (this.state === 'dead') {
+      this.deadTime += dt;
+      this.particles.update(dt);
+      return;
+    }
 
+    // ── playing ──
     this.gameTime += dt;
 
-    // Active speed multiplier (slow-mo)
-    const speedMult = this.hasReward('slowmo') ? SLOWMO_FACTOR : 1;
-    const effectiveSpeed = this.difficulty.scrollSpeed * speedMult;
+    const targetSpeedMult = this.hasReward('slowmo') ? SLOWMO_FACTOR : 1;
+    this.speedMult = approachExp(this.speedMult, targetSpeedMult, SLOWMO_EASE_RATE, dt);
+    const effectiveSpeed = this.difficulty.scrollSpeed * this.speedMult;
 
-    // Bird scale (shrink)
-    this.scaleFactor = this.hasReward('shrink') ? SHRINK_FACTOR : 1;
-
-    // Update entities
     this.bird.update(dt, this.difficulty.gravityMultiplier);
 
-    // Track pipe count to detect new spawns for reward placement
     const pipeCountBefore = this.pipeManager.getActivePipes().length;
-
     this.pipeManager.update(
       dt,
       effectiveSpeed,
@@ -282,7 +336,6 @@ export class GameScene implements Scene {
       this.difficulty.pipeOscillationRange,
     );
 
-    // Spawn reward when a new pipe appears
     const pipes = this.pipeManager.getActivePipes();
     if (this.rewardManager && pipes.length > pipeCountBefore) {
       const newest = pipes[pipes.length - 1];
@@ -292,41 +345,23 @@ export class GameScene implements Scene {
     this.background.update(dt, effectiveSpeed);
     this.particles.update(dt);
 
-    // Collision detection (manual — iterate pipe hitboxes)
-    const birdBox = this.bird.getHitbox(this.scaleFactor);
-    for (const pipe of pipes) {
-      const top = pipe.getTopHitbox();
-      const bot = pipe.getBottomHitbox();
-      const hitTop = aabbOverlap(
-        birdBox.x, birdBox.y, birdBox.width, birdBox.height,
-        top.x, top.y, top.width, top.height,
-      );
-      const hitBot = aabbOverlap(
-        birdBox.x, birdBox.y, birdBox.width, birdBox.height,
-        bot.x, bot.y, bot.width, bot.height,
-      );
-      if (hitTop || hitBot) {
-        if (this.hasReward('shield')) {
-          this.removeReward('shield');
-          this.particles.emit(
-            this.bird.x,
-            this.bird.y,
-            REWARD_PARTICLE_COUNT,
-            COLORS.particles.reward,
-          );
-          AudioManager.getInstance().playReward();
-        } else {
-          this.die();
-          return;
-        }
-        break;
+    this.updateScale(dt, pipes);
+    this.updateInvulnerability(dt);
+
+    const collider = this.bird.getCollider(this.scaleFactor);
+    if (this.invulnerable <= 0 && this.collidesWithPipe(collider, pipes)) {
+      if (this.hasReward('shield')) {
+        this.breakShield();
+      } else {
+        this.die('pipe');
+        return;
       }
     }
 
-    // Score from passed pipes
+    // Score when the bird's center passes the pipe's center (classic timing).
     let passedCount = 0;
     for (const pipe of pipes) {
-      if (!pipe.passed && pipe.x + pipe.width < BIRD_X) {
+      if (!pipe.passed && pipe.x + pipe.width / 2 < this.bird.centerX) {
         pipe.passed = true;
         passedCount++;
       }
@@ -336,38 +371,30 @@ export class GameScene implements Scene {
       AudioManager.getInstance().playScore();
     }
 
-    // Bottom edge still fails, but the top edge is intentionally safe.
-    if (birdBox.y + birdBox.height >= GAME_HEIGHT - GROUND_HEIGHT) {
-      this.die();
+    // Bottom edge fails; the top edge is intentionally safe.
+    if (collider.cy + collider.ry >= GAME_HEIGHT - GROUND_HEIGHT) {
+      this.die('ground');
       return;
     }
 
-    // Story-mode timer
     if (this.mode === 'story' && this.levelConfig) {
       this.timer -= dt;
       if (this.timer <= 0) {
-        this.onLevelComplete?.(this.levelConfig.level, this.score);
+        this.finishLevel();
         return;
       }
     }
 
-    // Reward collection (infinite mode)
     if (this.rewardManager) {
       this.rewardManager.update(dt, effectiveSpeed);
-      const collected = this.rewardManager.checkCollision(birdBox);
+      const collected = this.rewardManager.checkCollision(this.bird.getHitbox(this.scaleFactor));
       if (collected) {
         this.activateReward(collected);
         AudioManager.getInstance().playReward();
-        this.particles.emit(
-          this.bird.x,
-          this.bird.y,
-          REWARD_PARTICLE_COUNT,
-          COLORS.particles.reward,
-        );
+        this.particles.emit(this.bird.centerX, this.bird.centerY, REWARD_PARTICLE_COUNT, COLORS.particles.reward);
       }
     }
 
-    // Decay active reward timers
     this.tickRewardTimers(dt);
   }
 
@@ -377,6 +404,16 @@ export class GameScene implements Scene {
 
   /** Draw the entire game frame. */
   render(ctx: CanvasRenderingContext2D): void {
+    const shaking = this.shakeTime > 0 && this.shakeIntensity > 0;
+    if (shaking) {
+      const falloff = this.shakeTime / SHAKE_DURATION;
+      const mag = this.shakeIntensity * falloff * falloff;
+      ctx.save();
+      ctx.fillStyle = this.skyBottom; // hide edge gaps revealed by translation
+      ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+      ctx.translate((Math.random() * 2 - 1) * mag, (Math.random() * 2 - 1) * mag);
+    }
+
     // Background sky
     this.background.render(ctx, this.skyTop, this.skyBottom);
 
@@ -397,6 +434,13 @@ export class GameScene implements Scene {
 
     // Ground
     this.renderGround(ctx);
+
+    if (shaking) ctx.restore();
+
+    if (this.flashAlpha > 0) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${this.flashAlpha})`;
+      ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    }
 
     // HUD
     if (!this.isOverlayActive()) {
@@ -433,19 +477,22 @@ export class GameScene implements Scene {
       case 'countdown':
         break;
       case 'playing':
-        this.bird.flap();
-        this.particles.emit(
-          this.bird.x,
-          this.bird.y,
-          FLAP_PARTICLE_COUNT,
-          COLORS.particles.flap,
-        );
-        AudioManager.getInstance().playFlap();
+        this.flapBird();
         break;
       case 'dead':
-        this.onGameOver(this.score);
+        if (this.deadTime >= DEAD_INPUT_LOCKOUT) this.finishRun();
         break;
     }
+  }
+
+  private flapBird(): void {
+    this.bird.flap();
+    this.particles.emit(this.bird.centerX - 6, this.bird.centerY + 4, FLAP_PARTICLE_COUNT, COLORS.particles.flap, {
+      direction: Math.PI * 0.75,
+      speedMin: 1,
+      speedMax: 2.5,
+    });
+    AudioManager.getInstance().playFlap();
   }
 
   private handlePauseInput(action: InputAction): void {
@@ -458,7 +505,7 @@ export class GameScene implements Scene {
       if (this.pauseSelectedIndex === 0) {
         this.resume();
       } else if (this.pauseSelectedIndex === 1) {
-        this.onGameOver(this.score);
+        this.finishRun();
       } else {
         AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
       }
@@ -467,6 +514,8 @@ export class GameScene implements Scene {
 
   private resume(): void {
     this.paused = false;
+    this.state = 'countdown';
+    this.countdownRemaining = RESUME_COUNTDOWN_DURATION;
   }
 
   private startCountdown(): void {
@@ -479,18 +528,93 @@ export class GameScene implements Scene {
   /*  Private — game logic                                             */
   /* ================================================================ */
 
-  private die(): void {
+  private finishRun(): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.onGameOver(this.score);
+  }
+
+  private finishLevel(): void {
+    if (this.ended || !this.levelConfig) return;
+    this.ended = true;
+    this.onLevelComplete?.(this.levelConfig.level, this.score);
+  }
+
+  private collidesWithPipe(c: BirdCollider, pipes: readonly Pipe[]): boolean {
+    for (const pipe of pipes) {
+      for (const box of pipe.getHitboxes()) {
+        if (ellipseIntersectsAABB(c.cx, c.cy, c.rx, c.ry, box)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Ease shrink in/out; never grow while growing would overlap a pipe. */
+  private updateScale(dt: number, pipes: readonly Pipe[]): void {
+    const target = this.hasReward('shrink') ? SHRINK_FACTOR : 1;
+    const next = approachExp(this.scaleFactor, target, SHRINK_EASE_RATE, dt);
+    if (next > this.scaleFactor && this.collidesWithPipe(this.bird.getCollider(next), pipes)) return;
+    this.scaleFactor = Math.abs(next - target) < 0.001 ? target : next;
+  }
+
+  private updateInvulnerability(dt: number): void {
+    if (this.invulnerable <= 0) return;
+    this.invulnerable = Math.max(0, this.invulnerable - dt);
+    this.bird.opacity =
+      this.invulnerable > 0 && Math.floor(this.invulnerable / 0.08) % 2 === 0 ? 0.35 : 1;
+  }
+
+  private breakShield(): void {
+    this.removeReward('shield');
+    this.invulnerable = SHIELD_GRACE_DURATION;
+    this.hitStop = SHIELD_HIT_STOP_DURATION;
+    this.addShake(SHAKE_SHIELD_INTENSITY);
+    this.particles.emit(this.bird.centerX, this.bird.centerY, REWARD_PARTICLE_COUNT * 2, COLORS.particles.reward, {
+      speedMin: 2,
+      speedMax: 5,
+    });
+    AudioManager.getInstance().playReward();
+    this.vibrate(20);
+  }
+
+  private addShake(intensity: number): void {
+    if (this.reducedMotion) return;
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+    this.shakeTime = SHAKE_DURATION;
+  }
+
+  private tickEffects(dt: number): void {
+    this.shakeTime = Math.max(0, this.shakeTime - dt);
+    if (this.shakeTime === 0) this.shakeIntensity = 0;
+    this.flashAlpha = Math.max(0, this.flashAlpha - FLASH_DECAY_RATE * dt);
+  }
+
+  private vibrate(ms: number): void {
+    try {
+      navigator.vibrate?.(ms);
+    } catch {
+      /* unsupported */
+    }
+  }
+
+  private autoPause(): void {
+    if (this.state === 'playing' && !this.paused) {
+      this.paused = true;
+      this.pauseSelectedIndex = 0;
+    }
+  }
+
+  private die(cause: DeathCause): void {
     if (this.state === 'dying' || this.state === 'dead') return;
     this.state = 'dying';
     this.deathTimer = 0;
-    this.bird.die();
+    this.bird.die(cause);
+    this.hitStop = HIT_STOP_DURATION;
+    this.addShake(SHAKE_DEATH_INTENSITY);
+    this.flashAlpha = this.reducedMotion ? 0.25 : 0.55;
     AudioManager.getInstance().playCollision();
-    this.particles.emit(
-      this.bird.x,
-      this.bird.y,
-      DEATH_PARTICLE_COUNT,
-      COLORS.particles.death,
-    );
+    this.particles.emit(this.bird.centerX, this.bird.centerY, DEATH_PARTICLE_COUNT, COLORS.particles.death);
+    this.vibrate(40);
   }
 
   /* -------- rewards -------- */
@@ -551,7 +675,7 @@ export class GameScene implements Scene {
     ctx.globalAlpha = 0.25;
     ctx.fillStyle = COLORS.reward.shield;
     ctx.beginPath();
-    ctx.arc(this.bird.x, this.bird.y, 30, 0, Math.PI * 2);
+    ctx.arc(this.bird.centerX, this.bird.centerY, 30 * Math.max(0.6, this.scaleFactor), 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = COLORS.reward.shield;
     ctx.globalAlpha = 0.5;
@@ -648,6 +772,13 @@ export class GameScene implements Scene {
   /* ================================================================ */
 
   private registerListeners(): void {
+    this.onVisibilityChange = () => {
+      if (document.hidden) this.autoPause();
+    };
+    this.onWindowBlur = () => this.autoPause();
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    window.addEventListener('blur', this.onWindowBlur);
+
     if (!this.canvas) return;
 
     this.onMouseMove = (e: MouseEvent) => {
@@ -665,7 +796,8 @@ export class GameScene implements Scene {
       }
     };
 
-    this.onMouseClick = (e: MouseEvent) => {
+    this.onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
       if (!this.canvas) return;
       const pos = toCanvasCoords(this.canvas, e.clientX, e.clientY);
 
@@ -674,14 +806,14 @@ export class GameScene implements Scene {
         if (pointInRect(pos.x, pos.y, btns.resume)) {
           this.resume();
         } else if (pointInRect(pos.x, pos.y, btns.quit)) {
-          this.onGameOver(this.score);
+          this.finishRun();
         } else if (pointInRect(pos.x, pos.y, btns.sound)) {
           AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
         }
         return;
       }
 
-      // Normal gameplay clicks = flap
+      // Normal gameplay presses = flap
       this.handleFlap();
     };
 
@@ -695,7 +827,7 @@ export class GameScene implements Scene {
       if (this.paused) {
         const btns = getPauseButtons();
         if (pointInRect(pos.x, pos.y, btns.resume)) this.resume();
-        else if (pointInRect(pos.x, pos.y, btns.quit)) this.onGameOver(this.score);
+        else if (pointInRect(pos.x, pos.y, btns.quit)) this.finishRun();
         else if (pointInRect(pos.x, pos.y, btns.sound)) AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
         return;
       }
@@ -722,19 +854,23 @@ export class GameScene implements Scene {
     };
 
     this.canvas.addEventListener('mousemove', this.onMouseMove);
-    this.canvas.addEventListener('click', this.onMouseClick);
+    this.canvas.addEventListener('mousedown', this.onMouseDown);
     this.canvas.addEventListener('touchstart', this.onTouchStart, { passive: false });
     document.addEventListener('keydown', this.onKeyDown);
   }
 
   private unregisterListeners(): void {
+    if (this.onVisibilityChange) document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    if (this.onWindowBlur) window.removeEventListener('blur', this.onWindowBlur);
     if (this.canvas && this.onMouseMove) this.canvas.removeEventListener('mousemove', this.onMouseMove);
-    if (this.canvas && this.onMouseClick) this.canvas.removeEventListener('click', this.onMouseClick);
+    if (this.canvas && this.onMouseDown) this.canvas.removeEventListener('mousedown', this.onMouseDown);
     if (this.canvas && this.onTouchStart) this.canvas.removeEventListener('touchstart', this.onTouchStart);
     if (this.onKeyDown) document.removeEventListener('keydown', this.onKeyDown);
 
+    this.onVisibilityChange = null;
+    this.onWindowBlur = null;
     this.onMouseMove = null;
-    this.onMouseClick = null;
+    this.onMouseDown = null;
     this.onTouchStart = null;
     this.onKeyDown = null;
   }
