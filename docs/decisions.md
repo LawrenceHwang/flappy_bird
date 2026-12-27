@@ -95,3 +95,50 @@ Keep premium art direction in a dedicated graphics layer (`src/graphics/theme.ts
 - Consistency matters more once the game has authored art and premium overlays
 - Shared helpers reduce one-off Canvas implementations that drift visually over time
 - Future graphics iterations can land with smaller, safer changes because the visual contracts are centralized
+
+## Decision 9: Sub-stepped simulation instead of render-interpolated fixed step
+
+**Decision**
+
+Split each frame's capped delta time into equal simulation sub-steps of at most `1/120 s` (`splitFrame`) instead of maintaining an accumulator plus previous/current render interpolation state.
+
+**Why**
+
+- Simpler state management with zero interpolation bookkeeping across entities
+- Keeps flap arcs and smoothing consistent across 30, 60, and 144 Hz refresh rates within 1 px
+- Eliminates frame-rate slowdown artifacts without introducing visual snap or lag
+
+## Decision 10: Ellipse bird collider and art-aligned pipe hitboxes
+
+**Decision**
+
+Collide the bird against pipes and the ground as an ellipse fitted to the visible body, and collide pipes using body-plus-cap boxes with the cap SVG shifted to align with the gap edge. Keep a generous AABB for reward pickups.
+
+**Why**
+
+- Collisions match what the player actually sees on screen (no phantom cap overhang or invisible gap intrusions)
+- Forgives diagonal corner near-misses that rectangular bird hitboxes unfairly punish
+- Aligns with Decision 6's approachable, forgiving game feel
+
+## Decision 11: One input action per press, flaps fire on press
+
+**Decision**
+
+Emit only `flap` for `Space` / `touchstart` and `confirm` for `Enter`, ignore `KeyboardEvent.repeat`, and handle mouse flaps on `mousedown` rather than `click`.
+
+**Why**
+
+- Eliminates double-callback bugs (duplicate high-score saves on death, double-toggling the pause sound control, double quit triggers)
+- Cuts input latency by triggering flaps on press instead of waiting for button release
+- Prevents held keys from auto-flapping continuously
+
+## Decision 12: Guarantee reachable pipe gaps
+
+**Decision**
+
+Constrain every newly spawned pipe's gap center to `getReachableGapRange(...)` based on pipe spacing, un-slowed scroll speed, gap slack, and oscillation amplitude.
+
+**Why**
+
+- Fully random gap placement can generate physically impossible consecutive climbs on Hard, Impossible, and late Story levels
+- Preserves vertical variety while ensuring every sequence can be cleared with fair play

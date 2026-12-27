@@ -17,10 +17,10 @@ The design goal is a game that feels cute, festive, smooth, approachable, premiu
 ### Core loop
 
 - The world scrolls left to simulate forward movement.
-- The player starts each run with `Space`, `Enter`, click, or tap, then sees a `3-2-1` countdown before motion begins.
-- The player presses `Space` or taps to flap upward during gameplay.
+- The player starts each run with `Space`, `Enter`, click, or tap, then sees a `3-2-1` countdown before motion begins; the bird hovers during the intro and auto-flaps upward when play starts (`AUTO_FLAP_ON_START`).
+- The player presses `Space`, mouse-down, or taps to flap upward during gameplay.
 - Gravity pulls the bird down when not flapping.
-- Passing a pipe increases score.
+- Passing a pipe (bird center passing pipe center) increases score.
 - Hitting a pipe or the ground causes failure.
 - Hitting the top of the screen does **not** fail the run; the bird is clamped to the top border.
 - The first pipe is intentionally brought in sooner than later obstacles so the opening seconds feel less empty.
@@ -49,14 +49,26 @@ The design goal is a game that feels cute, festive, smooth, approachable, premiu
 
 ## Physics Design
 
-The physics are intentionally readable but less floaty than before.
+The physics live in a pure, DOM-free module (`src/engine/Physics.ts`) covered by unit tests (`tests/physics.test.ts`).
 
-- Gravity is tuned to make descent more responsive.
-- Flap strength remains strong enough to recover without making the bird feel twitchy.
-- Terminal velocity is capped to avoid harsh drops even after the tighter tuning pass.
-- Bird hitboxes are slightly inset from visuals to reduce frustrating near-miss collisions.
-- Difficulty presets increase forward pace while preserving the overall ladder from Easy to Impossible.
-- The top border clamps position instead of failing the player.
+- **Sub-stepped 120 Hz simulation:** `GameLoop` caps frame delta at `SIM_MAX_FRAME_DT` (0.1 s) and splits each frame into equal sub-steps of at most `SIM_MAX_STEP` (1/120 s) so jump arcs stay consistent across 30, 60, and 144 Hz displays.
+- **Apex hang and fall gravity:** Gravity eases to `0.6x` near the apex (`|velocity| < 0.9`) and increases to `1.15x` while falling, keeping jump height readable and forgiving.
+- **Nose-up hold rotation:** Target pitch stays pitched up until velocity exceeds `ROTATION_DIVE_VELOCITY` (2.4 px/frame), then smoothly tilts nose-down via frame-rate independent exponential smoothing (`approachExp`).
+- **Ellipse bird collider:** Pipe and ground collisions use an ellipse fitted to ~85% of the visible bird body so corner near-misses don't trigger unfair deaths. Rewards keep a generous AABB pickup box.
+- **Art-aligned pipe hitboxes:** Pipe collision boxes include both bodies and caps (`getPipeHitboxes`), and `pipe-cap.svg` is offset inward by `CAP_ART_INSET` (4 px) so the visible rim aligns with the hitbox edge.
+- **Reachable gap generation:** `PipeManager` constrains each new pipe's gap center to `getReachableGapRange(...)` based on pipe spacing, base scroll speed, gap slack, and oscillation range so consecutive gaps remain physically reachable even on Hard, Impossible, and late story levels.
+- **Death fall:** On death, the bird pops slightly upward (pipe hit) or drops straight (ground hit) under heavier gravity, rotates nose-down, and squashes slightly on landing before the continue prompt appears.
+- **Power-up smoothing and safety:** Slow-mo eases speed in and out (`SLOWMO_EASE_RATE`); shrink eases scale smoothly and delays growing if expansion would overlap a pipe; shield break grants `SHIELD_GRACE_DURATION` (1.0 s) of blinking invulnerability.
+- **Top border:** Hitting the top of the screen clamps position instead of failing the player.
+
+## Interaction Design
+
+- **One action per press:** `Space` and `touchstart` emit only `flap`; `Enter` emits `confirm`. Menu scenes accept both, preventing duplicate saves or double-toggling pause controls.
+- **Press-triggered flaps:** Mouse flaps fire on `mousedown` (left button) and touch flaps fire on `touchstart` for minimal latency, with `FLAP_DEBOUNCE_MS` (40 ms) preventing accidental bounce.
+- **Key repeat ignored:** Held `Space`, `Enter`, `Escape`, and `P` repeat events are dropped in `InputManager`.
+- **Auto-pause and resume countdown:** Losing window focus (`blur`) or hiding the tab (`visibilitychange`) automatically pauses active gameplay. Resuming runs a `1.5 s` countdown (`2 … 1`) before play continues.
+- **Dead-screen lockout and exit guards:** Input is locked for `DEAD_INPUT_LOCKOUT` (0.35 s) after reaching `dead`, and `finishRun` / `finishLevel` guard against duplicate end-of-run callbacks.
+- **Impact feedback:** Pipe/ground deaths trigger a 90 ms hit-stop, damped screen shake, white flash, centered particle burst, and optional mobile haptic vibration (`navigator.vibrate`). Shield breaks trigger a lighter 50 ms hit-stop, subtle shake, and burst. Respects `prefers-reduced-motion` by disabling shake and softening the flash.
 
 ## Rendering Design
 
@@ -98,7 +110,8 @@ Audio uses the Web Audio API only.
 ### Engine
 
 - `Game.ts` orchestrates the application
-- `GameLoop.ts` runs the render/update loop
+- `GameLoop.ts` drives the `requestAnimationFrame` render loop and sub-steps updates at up to 120 Hz (`SIM_MAX_STEP`)
+- `Physics.ts` holds pure, DOM-free flight, rotation, collision, and reachability functions
 - `Renderer.ts` manages logical and physical canvas sizing
 - `InputManager.ts` normalizes keyboard and touch input
 
