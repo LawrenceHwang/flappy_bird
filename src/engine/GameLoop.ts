@@ -1,13 +1,15 @@
-/** Maximum delta time (seconds) to prevent the "spiral of death". */
-const MAX_DT = 1 / 20; // 0.05 s
+import { SIM_MAX_FRAME_DT } from '../utils/constants';
+import { splitFrame } from './Physics';
 
 type UpdateFn = (dt: number) => void;
 type RenderFn = () => void;
 
 /**
- * Fixed-timestep game loop driven by `requestAnimationFrame`.
+ * Sub-stepped game loop driven by `requestAnimationFrame`.
  *
- * Caps delta time at {@link MAX_DT} and pauses dt accumulation
+ * Each frame's dt (capped at SIM_MAX_FRAME_DT) is split into equal
+ * sub-steps of at most SIM_MAX_STEP so physics is frame-rate independent.
+ * dt accumulation is paused
  * while the browser tab is hidden so returning from a background
  * tab does not cause a massive time jump.
  */
@@ -66,10 +68,11 @@ export class GameLoop {
     const rawDt = (now - this.lastTime) / 1000; // ms → seconds
     this.lastTime = now;
 
-    // Cap dt to prevent spiral-of-death after long frames
-    const dt = Math.min(rawDt, MAX_DT);
-
-    this.updateFn(dt);
+    const dt = Math.min(rawDt, SIM_MAX_FRAME_DT);
+    const { steps, step } = splitFrame(dt);
+    for (let i = 0; i < steps; i++) {
+      this.updateFn(step);
+    }
     this.renderFn();
 
     this.rafId = requestAnimationFrame(this.tick);
