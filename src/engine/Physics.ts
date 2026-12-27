@@ -1,102 +1,150 @@
 import {
-  GRAVITY,
+  APEX_GRAVITY_SCALE,
+  APEX_VELOCITY_THRESHOLD,
+  BIRD_HEIGHT,
+  FALL_GRAVITY_SCALE,
   FLAP_VELOCITY,
-  TERMINAL_VELOCITY,
-  MAX_BIRD_UP_ROTATION,
+  GRAVITY,
   MAX_BIRD_DOWN_ROTATION,
+  MAX_BIRD_UP_ROTATION,
+  MAX_CLIMB_RATE,
+  MAX_DROP_RATE,
+  PIPE_CAP_HITBOX_HEIGHT,
+  PIPE_CAP_HITBOX_OVERHANG,
+  ROTATION_DIVE_VELOCITY,
+  SIM_MAX_STEP,
+  TERMINAL_VELOCITY,
 } from '../utils/constants';
+import { clamp, lerp } from '../utils/math';
+import type { AABB } from '../utils/types';
 
-/**
- * Apply gravitational acceleration to a vertical velocity.
- * @param velocity Current vertical velocity (px/frame-unit).
- * @param gravity  Gravitational constant (defaults to {@link GRAVITY}).
- * @param dt       Delta time multiplier.
- * @returns Updated velocity after gravity is applied.
- */
-export function applyGravity(
-  velocity: number,
-  gravity: number = GRAVITY,
-  dt: number = 1,
-): number {
-  return velocity + gravity * dt;
+/** Result of splitting a frame into equal simulation sub-steps. */
+export interface FrameSplit {
+  steps: number;
+  step: number;
 }
 
 /**
- * Return the impulse velocity used when the bird flaps.
- * @param flapVelocity Override for the flap constant (defaults to {@link FLAP_VELOCITY}).
- * @returns The (negative) flap velocity.
+ * Split a frame delta into N equal sub-steps no larger than `maxStep`.
+ * Keeps trajectories effectively identical at 30, 60, or 144 Hz.
  */
-export function applyFlap(flapVelocity: number = FLAP_VELOCITY): number {
-  return flapVelocity;
+export function splitFrame(dt: number, maxStep: number = SIM_MAX_STEP): FrameSplit {
+  if (!(dt > 0)) return { steps: 0, step: 0 };
+  const steps = Math.max(1, Math.ceil(dt / maxStep - 1e-9));
+  return { steps, step: dt / steps };
+}
+
+/** Gravity for the current velocity: lighter at the apex, heavier when falling. */
+export function gravityForVelocity(velocity: number, gravityMultiplier: number = 1): number {
+  let scale = 1;
+  if (Math.abs(velocity) < APEX_VELOCITY_THRESHOLD) scale = APEX_GRAVITY_SCALE;
+  else if (velocity > 0) scale = FALL_GRAVITY_SCALE;
+  return GRAVITY * scale * gravityMultiplier;
+}
+
+/** Anything with a vertical position and velocity. */
+export interface VerticalBody {
+  y: number;
+  velocity: number;
 }
 
 /**
- * Clamp a velocity so it stays within [-terminal, +terminal].
- * @param velocity Current velocity.
- * @param terminal Maximum absolute speed (defaults to {@link TERMINAL_VELOCITY}).
- * @returns Clamped velocity.
+ * Constant-acceleration integration over `dt` seconds (mutates `body`).
+ * Velocity is clamped to [minVelocity, maxVelocity].
  */
-export function clampVelocity(
-  velocity: number,
-  terminal: number = TERMINAL_VELOCITY,
-): number {
-  return Math.max(-terminal, Math.min(terminal, velocity));
+export function integrateVertical(
+  body: VerticalBody,
+  dt: number,
+  gravity: number,
+  minVelocity: number = FLAP_VELOCITY,
+  maxVelocity: number = TERMINAL_VELOCITY,
+): void {
+  const t = dt * 60;
+  body.y += body.velocity * t + 0.5 * gravity * t * t;
+  body.velocity = clamp(body.velocity + gravity * t, minVelocity, maxVelocity);
 }
 
-/**
- * Move a position by the given velocity scaled by delta time.
- * @param position Current position.
- * @param velocity Current velocity.
- * @param dt       Delta time multiplier.
- * @returns New position.
- */
-export function updatePosition(
-  position: number,
-  velocity: number,
-  dt: number = 1,
-): number {
-  return position + velocity * dt;
+/** Target pitch: hold nose-up until diving, then tilt toward max down. */
+export function targetBirdRotation(velocity: number): number {
+  if (velocity < ROTATION_DIVE_VELOCITY) return MAX_BIRD_UP_ROTATION;
+  const t = clamp(
+    (velocity - ROTATION_DIVE_VELOCITY) / (TERMINAL_VELOCITY - ROTATION_DIVE_VELOCITY),
+    0,
+    1,
+  );
+  return lerp(MAX_BIRD_UP_ROTATION, MAX_BIRD_DOWN_ROTATION, t);
 }
 
-/**
- * Axis-Aligned Bounding Box overlap test.
- * @returns `true` when the two rectangles overlap.
- */
-export function checkAABBCollision(
-  ax: number,
-  ay: number,
-  aw: number,
-  ah: number,
-  bx: number,
-  by: number,
-  bw: number,
-  bh: number,
+/** Frame-rate independent exponential approach toward `target`. */
+export function approachExp(current: number, target: number, ratePerSecond: number, dt: number): number {
+  return target + (current - target) * Math.exp(-ratePerSecond * dt);
+}
+
+/** Exact ellipse-vs-AABB overlap (axis scaling maps the ellipse to a unit circle). */
+export function ellipseIntersectsAABB(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  box: AABB,
 ): boolean {
-  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+  if (box.width <= 0 || box.height <= 0 || rx <= 0 || ry <= 0) return false;
+  const nearestX = clamp(cx, box.x, box.x + box.width);
+  const nearestY = clamp(cy, box.y, box.y + box.height);
+  const dx = (cx - nearestX) / rx;
+  const dy = (cy - nearestY) / ry;
+  return dx * dx + dy * dy < 1;
+}
+
+/** Collision boxes for one pipe pair: [top body, top cap, bottom body, bottom cap]. */
+export function getPipeHitboxes(
+  x: number,
+  width: number,
+  gapY: number,
+  gapSize: number,
+  groundY: number,
+): AABB[] {
+  const boxes: AABB[] = [];
+  const topEdge = gapY - gapSize / 2;
+  const bottomEdge = gapY + gapSize / 2;
+  const capX = x - PIPE_CAP_HITBOX_OVERHANG;
+  const capW = width + PIPE_CAP_HITBOX_OVERHANG * 2;
+
+  if (topEdge > 0) {
+    const capH = Math.min(PIPE_CAP_HITBOX_HEIGHT, topEdge);
+    boxes.push({ x, y: 0, width, height: topEdge });
+    boxes.push({ x: capX, y: topEdge - capH, width: capW, height: capH });
+  }
+
+  const bottomH = groundY - bottomEdge;
+  if (bottomH > 0) {
+    const capH = Math.min(PIPE_CAP_HITBOX_HEIGHT, bottomH);
+    boxes.push({ x, y: bottomEdge, width, height: bottomH });
+    boxes.push({ x: capX, y: bottomEdge, width: capW, height: capH });
+  }
+  return boxes;
 }
 
 /**
- * Map a vertical velocity to a bird rotation angle (radians).
- *
- * Negative velocity (going up) maps towards {@link maxUp},
- * positive velocity (falling) maps towards {@link maxDown}.
- *
- * @param velocity Current vertical velocity.
- * @param maxUp    Maximum upward rotation in radians (defaults to {@link MAX_BIRD_UP_ROTATION}).
- * @param maxDown  Maximum downward rotation in radians (defaults to {@link MAX_BIRD_DOWN_ROTATION}).
- * @returns Rotation angle in radians.
+ * Allowed range for the next gap center so it is always physically reachable
+ * from the previous one. `slack` = how far the bird can pre-position inside a gap.
  */
-export function getBirdRotation(
-  velocity: number,
-  maxUp: number = MAX_BIRD_UP_ROTATION,
-  maxDown: number = MAX_BIRD_DOWN_ROTATION,
-): number {
-  if (velocity <= 0) {
-    // Going up – interpolate between 0 and maxUp based on how fast we rise
-    const t = Math.min(Math.abs(velocity) / TERMINAL_VELOCITY, 1);
-    return maxUp * t;
+export function getReachableGapRange(
+  previousGapY: number,
+  framesBetween: number,
+  gapSize: number,
+  oscillationRange: number,
+  minGapY: number,
+  maxGapY: number,
+): { min: number; max: number } {
+  const slack = Math.max(0, (gapSize - BIRD_HEIGHT) / 2);
+  const maxRise = Math.max(40, framesBetween * MAX_CLIMB_RATE + slack - oscillationRange);
+  const maxDrop = Math.max(40, framesBetween * MAX_DROP_RATE + slack - oscillationRange);
+  const lo = Math.max(minGapY, previousGapY - maxRise);
+  const hi = Math.min(maxGapY, previousGapY + maxDrop);
+  if (lo > hi) {
+    const fallback = clamp(previousGapY, minGapY, maxGapY);
+    return { min: fallback, max: fallback };
   }
-  // Falling – interpolate between 0 and maxDown
-  const t = Math.min(velocity / TERMINAL_VELOCITY, 1);
-  return maxDown * t;
+  return { min: lo, max: hi };
 }
