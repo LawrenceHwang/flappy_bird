@@ -1,8 +1,7 @@
+import { FLAP_DEBOUNCE_MS } from '../utils/constants';
 import type { InputAction } from '../utils/types';
 
 type InputCallback = () => void;
-
-const FLAP_DEBOUNCE_MS = 80;
 
 /**
  * Manages keyboard and touch input, translating raw DOM events
@@ -48,7 +47,7 @@ export class InputManager {
   }
 
   /**
-   * Register a callback invoked on confirm (Enter / Space).
+   * Register a callback invoked on confirm (Enter).
    * @returns An unsubscribe function that removes this listener.
    */
   onConfirm(cb: InputCallback): () => void {
@@ -73,14 +72,16 @@ export class InputManager {
     switch (e.code) {
       case 'Space':
         e.preventDefault();
+        if (e.repeat) return;
         this.emitFlap();
-        this.emit(this.confirmCallbacks);
         break;
       case 'Enter':
+        if (e.repeat) return;
         this.emit(this.confirmCallbacks);
         break;
       case 'Escape':
       case 'KeyP':
+        if (e.repeat) return;
         this.emit(this.pauseCallbacks);
         break;
     }
@@ -91,7 +92,6 @@ export class InputManager {
 
     e.preventDefault();
     this.emitFlap();
-    this.emit(this.confirmCallbacks);
   }
 
   /** Emit flap only if enough time has elapsed since the last one. */
