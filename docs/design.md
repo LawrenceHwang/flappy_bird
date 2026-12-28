@@ -1,16 +1,64 @@
-# Flappy Bird Design Document
+# Flight design principles
 
-## Overview
+**A small, determined pilot crosses an enormous harbor at sunset.** The player should want to look after this bird, then feel skilled flying it. Aim for the warmth of a character film and the physical scale of an aviation sequence. Teens and adults should enjoy spending time here. Let the humor come from how seriously the bird takes the flight.
 
-This project is a single-page Flappy Bird game built with `Vite`, `TypeScript`, and `HTML5 Canvas`.
+![Swift framed by the setting sun, with the title and mode choices to the left](../assets/flappy.png)
 
-The game supports two modes:
+## What wins when ideas compete
 
-- **Story mode** with 20 levels
-- **Infinite mode** with four fixed difficulty presets
-- **Cosmetic bird skins** with a default bird and a bee option
+1. **Trust the flight.** An input feels immediate. A near miss looks fair. Players can explain a failure from what they saw.
+2. **Protect the pilot and the next opening.** Look at a small gameplay frame for one second. Can you point to both? If a highlight, reward or score steals the first glance, quiet it.
+3. **Give the world scale.** Contrast the bird’s soft, compact silhouette with long architectural lines, distant lights and heavy machinery. Keep open sky around the flight path.
+4. **Give the bird character through behavior.** The goggles come down just before a gate. The scarf trails the body. A precise pass earns a brief flourish. One well-timed gesture carries more personality than a permanent grin or a stream of sparkles.
+5. **Make detail earn its place.** A seam explains construction, a reflection locates the sun, a light communicates state. Remove details that do none of those jobs.
 
-The design goal is a game that feels cute, festive, smooth, approachable, premium, and easy to deploy as a static site.
+The first two principles hold across every theme. The harbor, materials and palette below are the current art direction. New settings can evolve them while preserving the hierarchy.
+
+## A worked example — the flight gate
+
+![Ember clears a gate as sunlight catches the next opening](../assets/flight.jpg)
+
+The earlier gate had brass ribs, gold wings and a mechanical eye. At flight speed every gate became another face competing with the pilot. The successful idea was that the gate noticed the bird. Keep that interaction in a moving highlight along a recessed slit.
+
+Build the next object in the same order.
+
+1. **Block the silhouette.** Start in flat gray at gameplay size. A gate needs a heavy shaft, a distinct collar and an unmistakable inner edge. Check the shortest exposed shaft and both extremes of travel.
+2. **Explain the construction.** Give the broad plates a load to carry. Use bevels where light would catch, recesses where parts meet and a few small vents to establish scale. Leave large surfaces quiet.
+3. **Place it in the scene.** Cool skylight separates the shadow side. A warm reflection strengthens near the sun. Restrict bloom to light sources and keep the solid edge legible against the solar disk.
+4. **Let it respond.** The slit tracks the approaching pilot. A pass sends light away from the gap along the armor. Let the effect decay while attention moves ahead. Clear the state when a gate is recycled.
+5. **Subtract once.** Turn off the flare and particles. If the object loses its identity, improve its shape or lighting before adding effects back.
+
+Apply the reasoning to other objects. For a shield pickup, try a distinct enclosing silhouette, a glint on the exposed curve and a short closing motion on collection. Copying the gate’s vents onto the shield would add detail without explaining protection.
+
+## Color, composition and interface
+
+| Element | Direction | Check |
+| --- | --- | --- |
+| Harbor | Indigo shadows, apricot horizon, softer and lower-contrast distant layers. Use parallax to separate distances. | Towers, bridge cables and windows recede behind the playable edges. |
+| Pilot | Keep the eye, beak, wing sweep and scarf distinct. Give Swift and Ember their own color and wing sound. | Both read against the sun, mountains and dark buildings. |
+| Gate lights | Amber for fixed, rose for moving, turquoise for cleared. Reserve the gold flight trail for a center pass. | Motion and position help convey state. The opening remains clear in grayscale. |
+| Title | Give the pilot and title room on opposite sides. Use the sun to frame the face. | A new player can find the primary action without reading the control legend. |
+| HUD and menus | Warm ivory type on dark ink, amber emphasis for the primary action. Use Anton for display, Space Grotesk for controls and IBM Plex Mono for compact hints. | Focus, selection and disabled states remain distinct. Keep the central flight corridor clear. |
+
+Use the [shared UI helpers](../src/graphics/ui-kit.ts). Check keyboard focus and touch targets at the smallest intended display size. Keep labels short and direct. Give every screen a clear next action.
+
+## Motion and sound
+
+- Keep the horizontal game on one 2D plane. Use pitch, wing articulation, fabric lag, lighting and parallax to suggest depth. Camera movement must never change the player’s estimate of the opening.
+- Tie anticipation to time until contact so it works at different speeds. Start the flap on input. Let secondary motion settle afterward. Keep cosmetics independent of collision and scoring.
+- Give ordinary actions the smallest sound that still reads. A flap repeats hundreds of times. Listen through a full run for harsh attacks, excessive bass and tiring repetition. Keep the score ping distinct from impact and shield break.
+- Use [Afterglow](../src/audio/clips/afterglow.mp3) as the musical reference. Let the mix open at takeoff and recede on pause. Keep music and master sound independently controllable. Every essential cue should survive muted play.
+- Respect reduced motion. Preserve the clear state and score while suppressing nonessential tracking, pulses, shake and flashes.
+
+## Review before shipping
+
+Choose checks that exercise the change. Report what you actually saw or heard and any untested conditions.
+
+- **Compare like with like.** Capture the same scene before and after at the same size. Inspect at the logical 800 × 450 resolution and on a small landscape display. Compare the first thing your eye finds.
+- **Play the hard case.** Try a moving gate against the sun, a close edge pass and a fast sequence with a pickup. Watch the next opening while feedback fires. Check a miss, retry and pause/resume for stale effects.
+- **Check alternatives.** Try both pilots, reduced motion and muted play. For audio changes, also listen on headphones and a small speaker across a music loop.
+- **Check the cost.** Run `npm test` and `npm run build` for code changes. Inspect the production preview in motion. Compare frame pacing on the same device when changing rendering. Automated tests cannot judge readability or sound.
+- **Keep the references honest.** Refresh affected README images from the running build when the visible baseline changes. Record the design reason here if a new direction supersedes an example.
 
 ## Gameplay
 
@@ -44,7 +92,7 @@ The design goal is a game that feels cute, festive, smooth, approachable, premiu
 ### Cosmetics
 
 - The start screen exposes a quick skin switch.
-- Players can cycle between the default bird and a bee skin without leaving the main menu.
+- Players can cycle between Swift and Ember without leaving the main menu.
 - The selected skin is cosmetic only and persists in `localStorage`.
 
 ## Physics Design
@@ -55,7 +103,7 @@ The physics live in a pure, DOM-free module (`src/engine/Physics.ts`) covered by
 - **Apex hang and fall gravity:** Gravity eases to `0.6x` near the apex (`|velocity| < 0.9`) and increases to `1.15x` while falling, keeping jump height readable and forgiving.
 - **Nose-up hold rotation:** Target pitch stays pitched up until velocity exceeds `ROTATION_DIVE_VELOCITY` (2.4 px/frame), then smoothly tilts nose-down via frame-rate independent exponential smoothing (`approachExp`).
 - **Ellipse bird collider:** Pipe and ground collisions use an ellipse fitted to ~85% of the visible bird body so corner near-misses don't trigger unfair deaths. Rewards keep a generous AABB pickup box.
-- **Art-aligned pipe hitboxes:** Pipe collision boxes include both bodies and caps (`getPipeHitboxes`), and `pipe-cap.svg` is offset inward by `CAP_ART_INSET` (4 px) so the visible rim aligns with the hitbox edge.
+- **Art-aligned pipe hitboxes:** Pipe collision boxes include both bodies and caps (`getPipeHitboxes`), and the [gate model](../src/graphics/sentinel.ts) uses those same width, overhang and collar dimensions.
 - **Reachable gap generation:** `PipeManager` constrains each new pipe's gap center to `getReachableGapRange(...)` based on pipe spacing, base scroll speed, gap slack, and oscillation range so consecutive gaps remain physically reachable even on Hard, Impossible, and late story levels.
 - **Death fall:** On death, the bird pops slightly upward (pipe hit) or drops straight (ground hit) under heavier gravity, rotates nose-down, and squashes slightly on landing before the continue prompt appears.
 - **Power-up smoothing and safety:** Slow-mo eases speed in and out (`SLOWMO_EASE_RATE`); shrink eases scale smoothly and delays growing if expansion would overlap a pipe; shield break grants `SHIELD_GRACE_DURATION` (1.0 s) of blinking invulnerability.
@@ -79,31 +127,12 @@ The physics live in a pure, DOM-free module (`src/engine/Physics.ts`) covered by
 - The canvas fills the browser's visible area as much as possible without distortion
 - HiDPI displays are supported through device pixel ratio scaling
 
-### Visual style
+### Rendering and audio implementation
 
-- Hybrid rendering: hand-authored SVG art composited into Canvas with procedural lighting, glow, and particles
-- Rounded, soft geometry with a chubby-bird silhouette and stronger premium-material shading
-- Bright but accessible palette with deeper contrast, warmer highlights, and richer atmospheric depth
-- Magical-kingdom parallax background built from layered far, mid, front, and ground art plus sparkles, wisps, and motes
-- Menu and overlay scenes use a shared glass-panel UI kit so the navigation flow reads as one deliberate premium product instead of isolated scene-specific widgets
-- Enchanted pipe styling uses stretched pipe-body art, ornate caps, and subtle gap emphasis without changing collision contracts
-- Reward pickups and HUD indicators use the same icon set so in-game feedback and menus share one visual language
-- Particle effects remain procedural for flap, reward pickup, and death polish
-
-### Graphics system
-
-- `src/graphics/theme.ts` centralizes visual tokens such as panel surfaces, type hierarchy, button tones, and HUD colors
-- `src/graphics/ui-kit.ts` provides shared Canvas helpers for glass panels, buttons, control pills, toggles, scene titles, and the loading splash
-- `src/graphics/assets.ts` preloads shipped SVG art and exposes typed lookup helpers for bird frames and reward icons
-- `src/main.ts` blocks `game.start()` until the art pack is decoded so gameplay scenes never need ad hoc lazy-loading logic
-
-## Audio Design
-
-Audio uses the Web Audio API only.
-
-- Sound effects are synthesized procedurally
-- Background music is generated from soft pads, bass pulses, and a light arpeggio
-- The goal is a loop that feels relaxing, rhythmic, and memorable without overpowering gameplay
+- [Three.js studio](../src/graphics/flight-models.ts) renders animated pilots with an orthographic camera. Bake static gate geometry once at double resolution and reuse it for both halves.
+- [Canvas composition](../src/entities/Background.ts) layers the harbor behind the models. Draw changing gate lights and pass effects over the cached geometry. Avoid constructing meshes or textures in the frame loop.
+- [Gate tests](../tests/sentinel.test.ts) cover moving openings, pooled state and cosmetic independence from physics.
+- [AudioManager](../src/audio/AudioManager.ts) mixes local music and effects with Web Audio. Keep playback tied to game state and browser interaction.
 
 ## Architecture
 
@@ -137,7 +166,7 @@ Audio uses the Web Audio API only.
 - `requestAnimationFrame` loop
 - Delta-time based updates
 - Object pooling for particles and pipes
-- Compact SVG art is preloaded once during boot, then reused from memory throughout the session
+- Reuse cached harbor layers and baked gate art across frames
 - Shared UI helpers reduce repeated scene-local drawing logic and keep visual changes centralized
 
 ## Deployment

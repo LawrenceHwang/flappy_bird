@@ -53,6 +53,8 @@ The [GitHub Pages workflow](./.github/workflows/deploy.yml) installs dependencie
 
 ## How it works
 
+See the [design principles and review checklist](./docs/design.md) for the art direction, motion, sound and gameplay guidelines.
+
 - [Rendering](./src/graphics/flight-models.ts) uses an orthographic Three.js camera for the animated birds and pre-rendered towers. Canvas 2D combines them with the [harbor layers](./src/entities/Background.ts), particles and interface.
 - [Physics](./src/engine/Physics.ts) keeps flight on a 2D plane. The [difficulty settings](./src/modes/DifficultyConfig.ts) control speed, gravity, spacing and tower movement.
 - [Audio](./src/audio/AudioManager.ts) uses Web Audio to mix local recordings, filter the soundtrack and vary the timing and pitch of effects.

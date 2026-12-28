@@ -1,5 +1,7 @@
 # Flappy Bird Decision Log
 
+This log preserves historical choices. For current rendering, audio, interface and gate guidance, follow the [design principles](./design.md). The earlier SVG pipeline, procedural soundtrack and cap alignment details have since changed.
+
 ## Decision 1: Use HTML5 Canvas instead of DOM rendering
 
 **Decision**
