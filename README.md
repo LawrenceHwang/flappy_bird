@@ -1,110 +1,60 @@
-# 🐦 Flappy Bird
+# Flappy Bird
 
-A polished, festive Flappy Bird game built as a single-page application with HTML5 Canvas and TypeScript, styled like a chubby bird soaring through a premium magical kingdom.
+Fly Swift or Ember across a harbor at sunset. Tap to climb, let gravity pull you down, and thread the gaps between the towers. Each clean pass earns a point.
 
-![flappy](./assets/flappy.png)
+![Swift above the sunset harbor on the title screen, with Story Mode, Infinite Mode and audio controls](./assets/flappy.png)
 
-## ✨ Features
+## Choose a flight
 
-- **Story Mode** — 20 levels with increasing difficulty, 30 seconds each, and a shared 3-2-1 run start
-- **Infinite Mode** — Endless gameplay with 4 difficulty levels (Easy, Medium, Hard, Impossible)
-- **Power-ups** (Infinite Mode) — Multiplier, shield, slow motion, and shrink rewards with pre-run explanations
-- **Bee Skin** — Switch between the default bird and a bee variant directly from the start screen; the selection persists between sessions
-- **Premium Storybook Art** — Hand-authored SVG birds, rewards, pipes, and world layers composited in Canvas for a richer top-app-store look
-- **Unified Scene Chrome** — Shared glass panels, premium buttons, richer overlays, and stronger typography across menus, HUD, pause, game over, and level complete flows
-- **Adaptive audio** — The original 64-second track *Afterglow* changes in level and tone through takeoff, slow motion, pause and results. Swift and Ember have distinct wing sounds.
-- **Responsive** — Scales to the browser's visible area while maintaining aspect ratio
-- **Touch Support** — Tap to flap on mobile devices
-- **High Scores** — Persisted locally via localStorage
-- **Zero Dependencies** — No runtime dependencies, pure TypeScript + Canvas
+- **Story Mode** has 20 levels. Stay airborne for 30 seconds to clear each one. Gaps narrow as the pace picks up, and towers start moving at level 8.
+- **Infinite Mode** lets you chase a high score on Easy, Medium, Hard or Impossible. Collect power-ups to double or triple your score, block one tower collision, slow time or shrink your bird.
 
-## 🎮 Controls
+![Ember flying through the towers in Story Mode, with the level, score and countdown visible](./assets/flight.jpg)
 
-| Action | Desktop | Mobile |
-| ------ | ------- | ------ |
-| Navigate menus | `Arrow keys` / `Tab` | — |
-| Select highlighted option | `Space` / `Enter` / Click | Tap |
-| Start a run | `Space` / `Enter` / Click → 3-2-1 countdown | Tap → 3-2-1 countdown |
-| Change skin on start screen | `S` / Click skin switch | Tap skin switch |
-| Flap during gameplay | `Space` | Tap |
-| Pause | `Escape` / `P` | Tap pause |
-| Music or master sound | Click the note or speaker on the title screen, or use the pause menu | Tap the same controls |
+## Controls
 
-## 🎁 Infinite Rewards
+Choose a mode, then tap, click or press Space to start the countdown. The bird flaps automatically at takeoff. Each additional press gives you one flap.
 
-- **Multiplier** — Gives a temporary `2x` or `3x` score boost.
-- **Shield** — Blocks the next pipe collision.
-- **Slowmo** — Slows the whole run to half speed for a short window.
-- **Shrink** — Shrinks the bird visually and reduces its hitbox for tighter gaps.
+| Action | Keyboard | Mouse or touch |
+| --- | --- | --- |
+| Navigate and select | Arrow keys or Tab, then Enter or Space | Click or tap an option |
+| Switch birds on the title screen | S | Select the bird or the arrows beside its name |
+| Flap | Space | Click or tap the play area |
+| Pause or resume | Escape or P | Select the pause icon or Resume |
 
-## 🚀 Getting Started
+High scores, bird selection and audio preferences are saved in the current browser.
 
-### Prerequisites
+## Soundtrack and effects
 
-- [Node.js](https://nodejs.org/) `^20.19.0 || >=22.12.0`
+[Listen to *Afterglow*](./src/audio/clips/afterglow.mp3), the original 64-second electronic loop. The music opens up at takeoff and softens during slow motion and pauses. Swift and Ember have distinct wing sounds.
 
-### Install & Run
+Audio starts after your first interaction. On the title screen, select the **music note** to toggle the soundtrack while keeping effects, or the **speaker** to mute all audio. Both controls are also in the pause menu.
 
-```bash
-npm install
+## Run locally
+
+Use Node.js 20.19 or later in the 20.x line, or Node.js 22.12 or newer. The game requires a browser with WebGL 2 for the bird and obstacle models.
+
+```sh
+npm ci
 npm run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173) in your browser.
+Open the URL printed by Vite, usually [localhost:5173](http://localhost:5173).
 
-### Build for Production
+| Command | Purpose |
+| --- | --- |
+| `npm test` | Run the physics and audio tests with Vitest |
+| `npm run build` | Type-check the project and build the static site in `dist/` |
+| `npm run preview` | Serve the production build locally |
 
-```bash
-npm run build
-npm run preview
-```
+The [GitHub Pages workflow](./.github/workflows/deploy.yml) installs dependencies, runs tests, builds the game and deploys `dist/` on pushes to `main`. You can also run it manually from GitHub Actions.
 
-### Continuous Integration
+## How it works
 
-GitHub Actions runs `npm ci` and `npm run build` on every push and pull request through `.github/workflows/ci.yml`.
+- [Rendering](./src/graphics/flight-models.ts) uses an orthographic Three.js camera for the animated birds and pre-rendered towers. Canvas 2D combines them with the [harbor layers](./src/entities/Background.ts), particles and interface.
+- [Physics](./src/engine/Physics.ts) keeps flight on a 2D plane. The [difficulty settings](./src/modes/DifficultyConfig.ts) control speed, gravity, spacing and tower movement.
+- [Audio](./src/audio/AudioManager.ts) uses Web Audio to mix local recordings, filter the soundtrack and vary the timing and pitch of effects.
 
-### Deploy to GitHub Pages
-
-Push to `main` and the included GitHub Actions workflow will build and deploy automatically.
-
-Or deploy manually:
-
-```bash
-npm run build
-# Upload the `dist/` folder to any static hosting
-```
-
-## 🏗️ Architecture
-
-```text
-src/
-├── engine/          # Game loop, input, physics, renderer, orchestrator
-├── graphics/        # Shared theme, UI kit, loading splash, and art asset preload
-├── assets/art/      # Shipped SVG art for birds, rewards, pipes, and world layers
-├── entities/        # Bird, pipes, background, particles, rewards
-├── scenes/          # Menu, gameplay, game over, level complete, pause
-├── modes/           # Difficulty configs for story (20 levels) and infinite
-├── audio/           # Web Audio mixer and local music and effect clips
-├── storage/         # localStorage high-score persistence
-├── ui/              # In-game HUD (score, timer, power-ups)
-└── utils/           # Constants, colors, math helpers, types
-```
-
-The app preloads the compact SVG art pack before `game.start()` so gameplay still begins from a static bundle with no network round-trips after boot.
-
-Additional project documentation lives in `docs/`:
-
-- `docs/design.md` — gameplay, technical architecture, rendering, audio, and scaling design
-- `docs/decisions.md` — key product and engineering decisions with rationale
-
-## 📋 Tech Stack
-
-- **TypeScript** — Strict mode, zero `any`
-- **Vite** — Lightning-fast dev server and build
-- **Tailwind CSS v4** — UI overlay styling
-- **HTML5 Canvas + SVG Art Pipeline** — 60fps canvas rendering with preloaded shipped art
-- **Web Audio API** — Sample playback, filtering and gain automation
-
-## 📄 License
+## License
 
 MIT
