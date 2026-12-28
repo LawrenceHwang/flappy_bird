@@ -1,12 +1,20 @@
-import { studio } from '../graphics/flight-models';
 import { AudioManager } from '../audio/AudioManager';
-import type { Scene, InputAction, GameMode, Difficulty } from '../utils/types';
-import { COLORS } from '../utils/colors';
-import { GAME_WIDTH, GAME_HEIGHT } from '../utils/constants';
-import { clamp, easeOutCubic } from '../utils/math';
-import { ParticleEmitter } from '../entities/Particles';
 import { Background } from '../entities/Background';
-import { drawButton, drawPanel, drawSceneTitle, label } from '../graphics/ui-kit';
+import { ParticleEmitter } from '../entities/Particles';
+import { studio } from '../graphics/flight-models';
+import {
+  chamferPath,
+  drawButton,
+  drawKeyLegend,
+  drawPanel,
+  drawSceneTitle,
+  monoLabel,
+} from '../graphics/ui-kit';
+import { ScoreManager } from '../storage/ScoreManager';
+import { COLORS } from '../utils/colors';
+import { GAME_HEIGHT, GAME_WIDTH } from '../utils/constants';
+import { clamp, easeOutCubic } from '../utils/math';
+import type { Difficulty, GameMode, InputAction, Scene } from '../utils/types';
 
 interface ButtonRect {
   x: number;
@@ -43,15 +51,18 @@ export class GameOverScene implements Scene {
   private readonly onMenu: () => void;
   private readonly difficulty?: Difficulty;
   private readonly level?: number;
+  private readonly bestScore: number;
 
   private selectedIndex = 0;
   private elapsed = 0;
   private displayScore = 0;
   private scoreAnimDone = false;
+  private reducedMotion = false;
 
   private particles: ParticleEmitter | null = null;
   private readonly retryButton: ButtonRect;
   private readonly menuButton: ButtonRect;
+  private readonly meadow = new Background();
 
   private mouseX = -1;
   private mouseY = -1;
@@ -78,13 +89,14 @@ export class GameOverScene implements Scene {
     this.onMenu = onMenu;
     this.difficulty = difficulty;
     this.level = level;
+    this.bestScore = Math.max(score, ScoreManager.getHighScore(mode, difficulty));
 
-    const btnW = 198;
-    const btnH = 52;
-    const gap = 20;
+    const btnW = 204;
+    const btnH = 48;
+    const gap = 18;
     const totalW = btnW * 2 + gap;
     const startX = GAME_WIDTH / 2 - totalW / 2;
-    const btnY = 318;
+    const btnY = 316;
 
     this.retryButton = { x: startX, y: btnY, w: btnW, h: btnH };
     this.menuButton = { x: startX + btnW + gap, y: btnY, w: btnW, h: btnH };
@@ -97,6 +109,7 @@ export class GameOverScene implements Scene {
     this.selectedIndex = 0;
     this.mouseX = -1;
     this.mouseY = -1;
+    this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     this.particles = new ParticleEmitter();
 
     this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -109,6 +122,10 @@ export class GameOverScene implements Scene {
       this.mouseY = pos.y;
       if (pointInRect(pos.x, pos.y, this.retryButton)) this.selectedIndex = 0;
       else if (pointInRect(pos.x, pos.y, this.menuButton)) this.selectedIndex = 1;
+      const hovered =
+        pointInRect(pos.x, pos.y, this.retryButton) ||
+        pointInRect(pos.x, pos.y, this.menuButton);
+      this.canvas.style.cursor = hovered ? 'pointer' : '';
     };
 
     this.onMouseClick = (e: MouseEvent) => {
@@ -154,6 +171,7 @@ export class GameOverScene implements Scene {
   }
 
   exit(): void {
+    if (this.canvas) this.canvas.style.cursor = '';
     if (this.canvas && this.onMouseMove)
       this.canvas.removeEventListener('mousemove', this.onMouseMove);
     if (this.canvas && this.onMouseClick)
@@ -179,7 +197,7 @@ export class GameOverScene implements Scene {
     this.meadow.update(dt, 0);
 
     if (!this.scoreAnimDone) {
-      const t = clamp(this.elapsed / 1.2, 0, 1);
+      const t = clamp(this.elapsed / 1.0, 0, 1);
       this.displayScore = Math.round(easeOutCubic(t) * this.score);
       if (t >= 1) {
         this.displayScore = this.score;
@@ -187,46 +205,143 @@ export class GameOverScene implements Scene {
       }
     }
 
-    if (this.isHighScore && this.scoreAnimDone && this.particles && this.elapsed % 0.4 < dt) {
-      const px = GAME_WIDTH / 2 + (Math.random() - 0.5) * 200;
-      const py = 160 + (Math.random() - 0.5) * 40;
-      this.particles.emit(px, py, 6, COLORS.particles.reward);
+    if (
+      !this.reducedMotion &&
+      this.isHighScore &&
+      this.scoreAnimDone &&
+      this.particles &&
+      this.elapsed % 0.42 < dt
+    ) {
+      const px = GAME_WIDTH / 2 + (Math.random() - 0.5) * 220;
+      const py = 148 + (Math.random() - 0.5) * 44;
+      this.particles.emit(px, py, 5, COLORS.particles.reward, { kind: 'spark', speedMax: 2.6 });
     }
 
     this.particles?.update(dt);
   }
 
   render(ctx: CanvasRenderingContext2D): void {
-    const panel = { x: GAME_WIDTH / 2 - 228, y: GAME_HEIGHT / 2 - 162, w: 456, h: 324 };
+    const panel = { x: GAME_WIDTH / 2 - 244, y: 50, w: 488, h: 350 };
     const title = this.mode === 'story' && this.level !== undefined ? 'Flight ended' : 'Game Over';
+    const skin = AudioManager.getInstance().birdSkin;
+    const isEmber = skin === 'bee';
 
-    this.meadow.render(ctx, undefined, undefined, true);
+    this.meadow.render(ctx, undefined, undefined, true, this.reducedMotion);
 
-    drawPanel(ctx, panel);
+    drawPanel(ctx, panel, {
+      eyebrow: this.isHighScore ? 'FLIGHT LOG // NEW RECORD' : 'FLIGHT LOG // DEBRIEF',
+      accent: this.isHighScore ? '#ffd264' : '#ff8c4a',
+    });
+
     drawSceneTitle(ctx, {
       x: GAME_WIDTH / 2,
-      y: panel.y + 54,
+      y: panel.y + 56,
       title,
       width: 340,
     });
 
+    // Left pilot portrait stage with luminous sunset halo ring
+    const stageX = 312;
+    const stageY = 216;
     ctx.save();
-    ctx.translate(333, 201 + Math.sin(this.elapsed * 3) * 3);
+    const halo = ctx.createRadialGradient(stageX, stageY, 8, stageX, stageY, 64);
+    halo.addColorStop(0, isEmber ? 'rgba(255, 130, 74, 0.34)' : 'rgba(255, 198, 114, 0.34)');
+    halo.addColorStop(0.55, 'rgba(255, 146, 86, 0.12)');
+    halo.addColorStop(1, 'rgba(255, 146, 86, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(stageX, stageY, 64, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 220, 174, 0.24)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(stageX, stageY, 50, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.translate(stageX, stageY - 6 + (this.reducedMotion ? 0 : Math.sin(this.elapsed * 3) * 3));
     studio().bird(
       ctx,
-      AudioManager.getInstance().birdSkin,
-      156,
-      this.elapsed,
-      0.45 * Math.cos(this.elapsed * 6),
+      skin,
+      152,
+      this.reducedMotion ? 0.3 : this.elapsed,
+      this.reducedMotion ? 0.1 : 0.42 * Math.cos(this.elapsed * 5.2),
       -0.16,
-      0.1,
+      0.08,
     );
     ctx.restore();
-    this.renderScoreCard(ctx, panel.y + 112);
-    this.renderInfoChip(ctx, panel.y + 214);
+
+    monoLabel(
+      ctx,
+      isEmber ? 'PILOT // EMBER' : 'PILOT // SWIFT',
+      stageX,
+      stageY + 62,
+      9,
+      'rgba(255, 224, 184, 0.72)',
+      'center',
+      '1.4px',
+    );
+
+    // Right telemetry score readout well
+    const card = { x: 400, y: 152, w: 214, h: 132 };
+    ctx.save();
+    chamferPath(ctx, card, 8);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+    ctx.fill();
+    ctx.strokeStyle = this.isHighScore ? 'rgba(255, 212, 114, 0.45)' : 'rgba(255, 232, 206, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    monoLabel(ctx, 'FLIGHT SCORE', card.x + 16, card.y + 20, 9.5, 'rgba(220, 212, 235, 0.72)', 'left', '1.4px');
+
+    if (this.isHighScore) {
+      const ribbon = { x: card.x + card.w - 86, y: card.y + 10, w: 74, h: 18 };
+      chamferPath(ctx, ribbon, 4);
+      ctx.fillStyle = 'rgba(255, 194, 84, 0.22)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd06e';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      monoLabel(ctx, 'NEW BEST', ribbon.x + ribbon.w / 2, ribbon.y + 9.5, 8.5, '#ffe399', 'center', '1px');
+    }
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '400 58px Anton';
+    const scoreGrad = ctx.createLinearGradient(0, card.y + 34, 0, card.y + 92);
+    scoreGrad.addColorStop(0, '#ffe49e');
+    scoreGrad.addColorStop(1, '#ff983c');
+    ctx.fillStyle = scoreGrad;
+    ctx.fillText(String(this.displayScore), card.x + 16, card.y + 66);
+
+    // Subtle divider + Best / Mode row
+    ctx.fillStyle = 'rgba(255, 232, 206, 0.12)';
+    ctx.fillRect(card.x + 16, card.y + 102, card.w - 32, 1);
+
+    monoLabel(
+      ctx,
+      this.getModeTag(),
+      card.x + 16,
+      card.y + 117,
+      9,
+      'rgba(226, 218, 240, 0.8)',
+      'left',
+      '0.9px',
+    );
+    monoLabel(
+      ctx,
+      `BEST ${String(this.bestScore).padStart(3, '0')}`,
+      card.x + card.w - 16,
+      card.y + 117,
+      9,
+      '#ffc97a',
+      'right',
+      '0.9px',
+    );
+    ctx.restore();
 
     drawButton(ctx, this.retryButton, {
-      label: 'Retry',
+      label: 'Retry Flight',
       hovered: pointInRect(this.mouseX, this.mouseY, this.retryButton),
       selected: this.selectedIndex === 0,
     });
@@ -236,29 +351,29 @@ export class GameOverScene implements Scene {
       selected: this.selectedIndex === 1,
     });
 
+    drawKeyLegend(
+      ctx,
+      [
+        { key: '← →', action: 'Select' },
+        { key: 'ENTER', action: 'Confirm' },
+        { key: 'ESC', action: 'Menu' },
+      ],
+      GAME_WIDTH / 2,
+      panel.y + panel.h - 17,
+      'center',
+    );
+
     this.particles?.render(ctx);
   }
 
-  private readonly meadow = new Background();
-  private renderScoreCard(ctx: CanvasRenderingContext2D, topY: number): void {
-    label(ctx, 'SCORE', 459, topY, 14);
-    label(ctx, String(this.displayScore), 459, topY + 52, 62, '#ffad4c');
-  }
-  private renderInfoChip(ctx: CanvasRenderingContext2D, y: number): void {
-    const text = this.getInfoChipText();
-
-    label(ctx, text, 400, y, 15);
-  }
-
-  private getInfoChipText(): string {
-    const modeText =
-      this.mode === 'infinite' && this.difficulty
-        ? `Infinite • ${toTitleCase(this.difficulty)}`
-        : this.mode === 'story' && this.level !== undefined
-          ? `Story • Level ${this.level}`
-          : toTitleCase(this.mode);
-
-    return this.isHighScore ? `New Best • ${modeText}` : modeText;
+  private getModeTag(): string {
+    if (this.mode === 'infinite' && this.difficulty) {
+      return `INFINITE · ${toTitleCase(this.difficulty).toUpperCase()}`;
+    }
+    if (this.mode === 'story' && this.level !== undefined) {
+      return `STORY · STAGE ${String(this.level).padStart(2, '0')}`;
+    }
+    return toTitleCase(this.mode).toUpperCase();
   }
 
   private activateSelected(): void {

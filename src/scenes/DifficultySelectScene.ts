@@ -1,8 +1,16 @@
 import { Background } from '../entities/Background';
-import { drawButton, drawPanel, drawSceneTitle, label } from '../graphics/ui-kit';
-import { rewardIcon } from '../graphics/assets';
+import { REWARD_META, rewardIcon } from '../graphics/assets';
+import {
+  drawButton,
+  drawKeyLegend,
+  drawPanel,
+  drawSceneTitle,
+  monoLabel,
+  type ButtonTelemetry,
+} from '../graphics/ui-kit';
+import { ScoreManager } from '../storage/ScoreManager';
 import { GAME_HEIGHT, GAME_WIDTH } from '../utils/constants';
-import type { Difficulty, InputAction, Scene } from '../utils/types';
+import type { Difficulty, InputAction, RewardType, Scene } from '../utils/types';
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -17,9 +25,7 @@ interface ButtonRect {
 
 interface DifficultyLayout {
   panel: ButtonRect;
-
   diffButtons: readonly ButtonRect[];
-
   backButton: ButtonRect;
 }
 
@@ -47,29 +53,28 @@ interface DifficultyMeta {
   key: Difficulty;
   label: string;
   description: string;
+  telemetry: ButtonTelemetry[];
 }
+
 function createDifficultyLayout(): DifficultyLayout {
-  const panel = { x: 44, y: 120, w: 712, h: 236 };
-  const dividerX = panel.x + 190;
-  const cardW = 234;
-  const cardH = 82;
-  const gapX = 16;
+  const panel = { x: 40, y: 112, w: 720, h: 248 };
+  const dividerX = panel.x + 204;
+  const cardW = 236;
+  const cardH = 88;
+  const gapX = 14;
   const gapY = 14;
-  const gridX = dividerX + 20;
-  const gridY = panel.y + 34;
-  const footer = { y: 369 };
+  const gridX = dividerX + 16;
+  const gridY = panel.y + 38;
 
   return {
     panel,
-
     diffButtons: [
       { x: gridX, y: gridY, w: cardW, h: cardH },
       { x: gridX + cardW + gapX, y: gridY, w: cardW, h: cardH },
       { x: gridX, y: gridY + cardH + gapY, w: cardW, h: cardH },
       { x: gridX + cardW + gapX, y: gridY + cardH + gapY, w: cardW, h: cardH },
     ],
-
-    backButton: { x: GAME_WIDTH / 2 - 98, y: footer.y + 4, w: 196, h: 40 },
+    backButton: { x: GAME_WIDTH / 2 - 96, y: 374, w: 192, h: 38 },
   };
 }
 
@@ -79,24 +84,46 @@ const DIFFICULTY_META: DifficultyMeta[] = [
   {
     key: 'easy',
     label: 'Easy',
-    description: 'Wide gates, slower scroll',
+    description: 'Wide openings, relaxed cruise',
+    telemetry: [
+      { label: 'SPEED', value: 0.32, color: '#67f2b4' },
+      { label: 'TIGHTNESS', value: 0.25, color: '#6ee8ff' },
+      { label: 'HAZARD', value: 0.18, color: '#ffcb6b' },
+    ],
   },
   {
     key: 'medium',
     label: 'Medium',
-    description: 'Balanced pace',
+    description: 'Balanced arcade tempo',
+    telemetry: [
+      { label: 'SPEED', value: 0.54, color: '#6ee8ff' },
+      { label: 'TIGHTNESS', value: 0.52, color: '#ffcb6b' },
+      { label: 'HAZARD', value: 0.42, color: '#ff9d4f' },
+    ],
   },
   {
     key: 'hard',
     label: 'Hard',
-    description: 'Moving pipes, tighter gaps',
+    description: 'Moving gates, tighter gaps',
+    telemetry: [
+      { label: 'SPEED', value: 0.78, color: '#ff9d4f' },
+      { label: 'TIGHTNESS', value: 0.78, color: '#ff6d6a' },
+      { label: 'HAZARD', value: 0.8, color: '#ff4870' },
+    ],
   },
   {
     key: 'impossible',
     label: 'Impossible',
-    description: 'Max speed, no mercy',
+    description: 'Maximum speed, zero margin',
+    telemetry: [
+      { label: 'SPEED', value: 1.0, color: '#ff4870' },
+      { label: 'TIGHTNESS', value: 1.0, color: '#ff4870' },
+      { label: 'HAZARD', value: 1.0, color: '#ff3460' },
+    ],
   },
 ];
+
+const REWARD_TYPES: readonly RewardType[] = ['multiplier', 'shield', 'slowmo', 'shrink'];
 
 export class DifficultySelectScene implements Scene {
   private readonly onSelect: (difficulty: Difficulty) => void;
@@ -106,6 +133,13 @@ export class DifficultySelectScene implements Scene {
   private selectedIndex = 1;
   private lastGridIndex = 1;
   private elapsed = 0;
+  private reducedMotion = false;
+  private bestScores: Record<Difficulty, number> = {
+    easy: 0,
+    medium: 0,
+    hard: 0,
+    impossible: 0,
+  };
 
   private background: Background | null = null;
 
@@ -131,14 +165,20 @@ export class DifficultySelectScene implements Scene {
 
   /* -------- lifecycle -------- */
 
-  /** Register mouse/keyboard listeners. */
   enter(): void {
     this.selectedIndex = 1;
     this.lastGridIndex = 1;
     this.elapsed = 0;
     this.mouseX = -1;
     this.mouseY = -1;
+    this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     this.background = new Background();
+    this.bestScores = {
+      easy: ScoreManager.getHighScore('infinite', 'easy'),
+      medium: ScoreManager.getHighScore('infinite', 'medium'),
+      hard: ScoreManager.getHighScore('infinite', 'hard'),
+      impossible: ScoreManager.getHighScore('infinite', 'impossible'),
+    };
 
     this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
     if (!this.canvas) return;
@@ -149,6 +189,10 @@ export class DifficultySelectScene implements Scene {
       this.mouseX = pos.x;
       this.mouseY = pos.y;
       this.updateHoverIndex(pos.x, pos.y);
+      const anyHover =
+        this.diffButtons.some((r) => pointInRect(pos.x, pos.y, r)) ||
+        pointInRect(pos.x, pos.y, this.backButton);
+      this.canvas.style.cursor = anyHover ? 'pointer' : '';
     };
 
     this.onMouseClick = (e: MouseEvent) => {
@@ -205,8 +249,8 @@ export class DifficultySelectScene implements Scene {
     this.canvas.addEventListener('touchstart', this.onTouchStart, { passive: false });
   }
 
-  /** Remove listeners. */
   exit(): void {
+    if (this.canvas) this.canvas.style.cursor = '';
     if (this.canvas && this.onMouseMove)
       this.canvas.removeEventListener('mousemove', this.onMouseMove);
     if (this.canvas && this.onMouseClick)
@@ -221,7 +265,6 @@ export class DifficultySelectScene implements Scene {
     this.onTouchStart = null;
   }
 
-  /** Abstract input forwarding. */
   handleInput(action: InputAction): void {
     if (action === 'flap' || action === 'confirm') {
       this.activateSelected();
@@ -230,34 +273,88 @@ export class DifficultySelectScene implements Scene {
 
   update(dt: number): void {
     this.elapsed += dt;
-    this.background?.update(dt, 0.45);
+    this.background?.update(dt, 0.38);
   }
 
-  /** Draw the difficulty selection screen. */
   render(ctx: CanvasRenderingContext2D): void {
-    this.background?.render(ctx, undefined, undefined, true);
-    drawSceneTitle(ctx, { title: 'Choose a challenge', x: 400, y: 72 });
-    drawPanel(ctx, DIFFICULTY_LAYOUT.panel);
-    label(ctx, 'Power-ups', 140, 149, 19);
-    const types = ['multiplier', 'shield', 'slowmo', 'shrink'] as const;
-    types.forEach((type, i) => {
-      const x = 99 + (i % 2) * 82,
-        y = 196 + Math.floor(i / 2) * 82;
-      ctx.drawImage(rewardIcon(type), x - 21, y - 21, 42, 42);
-      label(ctx, ['2× Score', 'Shield', 'Slow motion', 'Shrink'][i], x, y + 32, 12);
+    this.background?.render(ctx, undefined, undefined, true, this.reducedMotion);
+
+    drawSceneTitle(ctx, {
+      eyebrow: 'INFINITE MODE  //  FLIGHT BRIEFING',
+      title: 'Choose a challenge',
+      x: 400,
+      y: 66,
     });
-    this.diffButtons.forEach((r, i) =>
+
+    const p = DIFFICULTY_LAYOUT.panel;
+    drawPanel(ctx, p, { eyebrow: 'TIER SELECT // HARBOR CORRIDOR' });
+
+    // Subtle vertical divider between Power-ups column and Difficulty grid
+    const divX = p.x + 204;
+    const divGrad = ctx.createLinearGradient(0, p.y + 34, 0, p.y + p.h - 20);
+    divGrad.addColorStop(0, 'rgba(255, 224, 188, 0)');
+    divGrad.addColorStop(0.2, 'rgba(255, 224, 188, 0.2)');
+    divGrad.addColorStop(0.8, 'rgba(255, 224, 188, 0.2)');
+    divGrad.addColorStop(1, 'rgba(255, 224, 188, 0)');
+    ctx.fillStyle = divGrad;
+    ctx.fillRect(divX, p.y + 34, 1, p.h - 54);
+
+    // Left column: Flight Power-Ups briefing cards
+    monoLabel(ctx, 'IN-FLIGHT SYSTEMS', p.x + 22, p.y + 42, 9.5, '#ffcb80', 'left', '1.5px');
+    REWARD_TYPES.forEach((type, i) => {
+      const meta = REWARD_META[type];
+      const ry = p.y + 62 + i * 44;
+      // Subtle recessed slot
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+      ctx.beginPath();
+      ctx.roundRect(p.x + 20, ry, 168, 36, 5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 232, 206, 0.1)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      ctx.drawImage(rewardIcon(type), p.x + 26, ry + 3, 30, 30);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 12.5px "Space Grotesk"';
+      ctx.fillStyle = '#fff6e4';
+      ctx.fillText(meta.name, p.x + 64, ry + 13);
+      monoLabel(ctx, meta.short, p.x + 64, ry + 26, 8.5, meta.primary, 'left', '0.9px');
+    });
+
+    // Right 2x2 difficulty cards with telemetry bars + personal best
+    this.diffButtons.forEach((r, i) => {
+      const meta = DIFFICULTY_META[i];
+      const best = this.bestScores[meta.key];
       drawButton(ctx, r, {
-        label: DIFFICULTY_META[i].label,
-        subtitle: DIFFICULTY_META[i].description,
+        label: meta.label,
+        subtitle: meta.description,
+        badge: best > 0 ? `BEST ${String(best).padStart(3, '0')}` : 'BEST —',
+        telemetry: meta.telemetry,
         selected: this.selectedIndex === i,
         hovered: pointInRect(this.mouseX, this.mouseY, r),
-      }),
-    );
+      });
+    });
+
     drawButton(ctx, this.backButton, {
       label: 'Back to Menu',
       selected: this.selectedIndex === 4,
+      hovered: pointInRect(this.mouseX, this.mouseY, this.backButton),
+      compact: true,
     });
+
+    drawKeyLegend(
+      ctx,
+      [
+        { key: '↑ ↓ ← →', action: 'Select' },
+        { key: 'ENTER', action: 'Launch' },
+        { key: 'ESC', action: 'Back' },
+      ],
+      400,
+      432,
+      'center',
+    );
   }
 
   /* -------- private -------- */
@@ -316,26 +413,17 @@ export class DifficultySelectScene implements Scene {
 
     switch (direction) {
       case 'left':
-        if (col > 0) {
-          this.selectedIndex -= 1;
-        }
+        if (col > 0) this.selectedIndex -= 1;
         break;
       case 'right':
-        if (col < 1) {
-          this.selectedIndex += 1;
-        }
+        if (col < 1) this.selectedIndex += 1;
         break;
       case 'up':
-        if (row > 0) {
-          this.selectedIndex -= 2;
-        }
+        if (row > 0) this.selectedIndex -= 2;
         break;
       case 'down':
-        if (row < 1) {
-          this.selectedIndex += 2;
-        } else {
-          this.selectedIndex = 4;
-        }
+        if (row < 1) this.selectedIndex += 2;
+        else this.selectedIndex = 4;
         break;
     }
 
@@ -343,6 +431,4 @@ export class DifficultySelectScene implements Scene {
       this.lastGridIndex = this.selectedIndex;
     }
   }
-
-  /* -------- rendering -------- */
 }

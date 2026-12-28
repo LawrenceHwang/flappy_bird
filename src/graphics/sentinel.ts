@@ -18,10 +18,11 @@ type C = CanvasRenderingContext2D;
 export function createSentinel() {
   const root = new T.Group();
   const finish = new T.MeshBasicMaterial({ vertexColors: true });
-  const shadow = '#0a0c17',
-    titanium = '#38445b',
-    steel = '#68728a',
-    black = '#191e30';
+  const shadow = '#090b16';
+  const titanium = '#3b4863';
+  const steel = '#727e99';
+  const black = '#171c2e';
+
   function panel(color: string, z: number, points: number[][], bevel = 0.5) {
     const shape = new T.Shape(points.map(([x, y]) => new T.Vector2(x, y)));
     const geo = new T.ExtrudeGeometry(shape, {
@@ -31,35 +32,42 @@ export function createSentinel() {
       bevelSegments: 2,
     });
     const { position, normal } = geo.attributes;
-    const colors = [];
+    const colors: number[] = [];
     const base = new T.Color(color);
-    const sky = new T.Color('#93caff'),
-      sun = new T.Color('#ffab62');
+    const sky = new T.Color('#95cdff');
+    const sun = new T.Color('#ffb168');
+
     for (let i = 0; i < position.count; i++) {
-      const x = position.getX(i),
-        y = position.getY(i);
-      const nx = normal.getX(i),
-        ny = normal.getY(i);
-      const tint = base
-        .clone()
-        .multiplyScalar(
-          (0.52 + 0.44 * Math.cos(y * 0.036 + x * 0.018)) * (1 + (0.48 * x) / radius),
-        );
-      tint.add(sky.clone().multiplyScalar(Math.max(0, -nx * 0.22 - ny * 0.24)));
+      const x = position.getX(i);
+      const y = position.getY(i);
+      const nx = normal.getX(i);
+      const ny = normal.getY(i);
+
+      // Brushed metal tonal modulation + subtle AO darkening directly behind the collar overhang
+      const collarAO = y > collar - 2 && y < collar + 16 ? 0.72 + 0.28 * ((y - (collar - 2)) / 18) : 1;
+      const brushed = 0.56 + 0.4 * Math.cos(y * 0.036 + x * 0.018);
+      const directional = 1 + (0.5 * x) / radius;
+      const tint = base.clone().multiplyScalar(brushed * directional * collarAO);
+
+      // Cool twilight skylight on shadow bevels
+      tint.add(sky.clone().multiplyScalar(Math.max(0, -nx * 0.26 - ny * 0.25)));
+      // Warm sunset key light + sharp western metallic rim catch
       tint.add(
         sun
           .clone()
           .multiplyScalar(
-            Math.max(0, nx * 0.94 - ny * 0.32) + 0.26 * Math.pow(Math.max(0, x / rim), 6),
+            Math.max(0, nx * 0.96 - ny * 0.34) + 0.3 * Math.pow(Math.max(0, x / rim), 5.5),
           ),
       );
       colors.push(tint.r, tint.g, tint.b);
     }
+
     geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     const mesh = new T.Mesh(geo, finish);
     mesh.position.z = z;
     root.add(mesh);
   }
+
   function slab(color: string, z: number, w: number, y: number, end: number, b = 0.4) {
     panel(
       color,
@@ -73,12 +81,16 @@ export function createSentinel() {
       b,
     );
   }
+
   slab(shadow, 0, radius - 0.4, collar - 4, height);
   slab(black, 2, rim - 0.5, 0.5, collar - 0.5);
-  slab(titanium, 4, rim - 1, 1, 4);
-  slab(shadow, 4, rim - 0.5, 5, 10);
-  slab(black, 3, 4, 18, height);
-  for (let y = 26; y < height; y += 17) slab(titanium, 5, 4, y, y + 4, 0.25);
+  slab(titanium, 4, rim - 1, 1, 4.2);
+  slab(shadow, 4, rim - 0.5, 5, 10.2);
+  slab(black, 3, 4.2, 18, height);
+
+  // Structural rail spine segments
+  for (let y = 26; y < height; y += 17) slab(titanium, 5, 4.1, y, y + 4.2, 0.25);
+
   for (const s of [-1, 1]) {
     function fin(color: string, z: number, points: number[][], bevel = 0.5) {
       panel(
@@ -88,12 +100,15 @@ export function createSentinel() {
         bevel,
       );
     }
-    fin(s === 1 ? '#af7256' : '#485778', 3, [
+
+    // Outer western bronze-lit / eastern slate-lit armor flange
+    fin(s === 1 ? '#bb7a5b' : '#4a5c80', 3, [
       [25, 19],
       [29.4, 19],
       [29.4, height],
       [25, height],
     ]);
+
     for (let y = 23; y < height; y += 112) {
       fin(
         titanium,
@@ -128,8 +143,9 @@ export function createSentinel() {
           [19, y + 112],
           [5, y + 126],
         ],
-        0.3,
+        0.32,
       );
+      // Scale-establishing cooling louver vents
       for (let j = 0; j < 4; j++) {
         const v = y + 72 + j * 3;
         fin(
@@ -144,7 +160,20 @@ export function createSentinel() {
           0.12,
         );
       }
+      // Subtle machined corner fastener studs
+      fin(
+        steel,
+        8,
+        [
+          [7, y + 23],
+          [8.6, y + 23],
+          [8.6, y + 24.6],
+          [7, y + 24.6],
+        ],
+        0.1,
+      );
     }
+
     // Layered leading edge, with a cutaway for the recessed light bar.
     fin(
       steel,
@@ -200,8 +229,9 @@ export function createSentinel() {
       ],
       0.35,
     );
+    // Warm copper accent trim bevel
     fin(
-      '#cb6433',
+      '#d86d38',
       10,
       [
         [26, 23],
@@ -209,9 +239,10 @@ export function createSentinel() {
         [10, 41],
         [10, 39],
       ],
-      0.1,
+      0.12,
     );
   }
+
   slab(shadow, 12, 2, 15, height, 0.2);
   return root;
 }
@@ -230,12 +261,14 @@ function bloom(c: C, x: number, y: number, w: number, h: number, color: string, 
   c.fillRect(-1, -1, 2, 2);
   c.restore();
 }
+
 export interface GateView {
   time: number;
   birdX: number;
   birdY: number;
   reducedMotion: boolean;
 }
+
 export function drawSentinel(
   c: C,
   tile: HTMLCanvasElement,
@@ -250,12 +283,14 @@ export function drawSentinel(
   if (length <= 0) return;
   const { time, birdX, birdY, reducedMotion } = view;
   const age = passedAt === null ? Infinity : time - passedAt;
-  const flash = reducedMotion ? 0 : Math.max(0, 1 - age * 2.6);
-  const color = passedAt !== null ? '#29edff' : moving ? '#ff325c' : '#ff641e';
-  const core = passedAt !== null ? '#deffff' : moving ? '#ffe2ed' : '#fff4c4';
+  const flash = reducedMotion ? 0 : Math.max(0, 1 - age * 2.5);
+  const color = passedAt !== null ? '#29edff' : moving ? '#ff3460' : '#ff6c24';
+  const core = passedAt !== null ? '#e6ffff' : moving ? '#ffe5ef' : '#fff6cc';
+
   c.save();
   c.translate(x, y);
   c.scale(1, direction);
+
   c.save();
   c.scale(1, -1);
   const pixels = (tile.height * length) / height;
@@ -271,45 +306,77 @@ export function drawSentinel(
     length,
   );
   c.restore();
+
+  // Crisp inner-edge chamfer catchlight along the opening lip so the exact gap reads in 100ms
+  c.fillStyle = 'rgba(255, 246, 224, 0.28)';
+  c.fillRect(-rim + 2, 0.5, (rim - 2) * 2, 1.1);
+
   // Catch the harbor sun on the leading bevel as the gate crosses the disk.
   const edge = rim * Math.tanh((552 - x) / 30);
-  const light = Math.max(0, 1 - Math.hypot(x + edge - 552, y - 209) / 190);
+  const light = Math.max(0, 1 - Math.hypot(x + edge - 552, y - 209) / 192);
   if (light > 0) {
-    bloom(c, edge, 3, 56, 65, '#ff8a41', light * 0.79);
-    bloom(c, edge, 3, 16, 19, '#ffdb91', light);
-    bloom(c, edge, 3, 110, 1.6, '#ffe6ab', light * 0.85);
+    bloom(c, edge, 3, 56, 64, '#ff8e42', light * 0.78);
+    bloom(c, edge, 3, 15, 18, '#ffdf99', light);
+    bloom(c, edge, 3, 114, 1.6, '#ffebb4', light * 0.85);
   }
-  // The light travels along the slit as the pilot flies by.
+
+  // The recessed light tracks the approaching pilot.
   const aim = reducedMotion ? 0 : 17 * Math.tanh((birdX - x) / Math.max(40, Math.abs(birdY - y)));
   c.fillStyle = color;
-  c.fillRect(-25, 6, 50, 3);
+  c.fillRect(-25, 6, 50, 3.1);
   c.fillStyle = core;
-  c.fillRect(-24, 6.5, 48, 1.4);
+  c.fillRect(-24, 6.6, 48, 1.4);
+
   for (const side of [-1, 1]) {
-    c.fillRect(side * 33 - 1, 4, 2, 5);
+    c.fillRect(side * 33 - 1, 4, 2, 5.2);
     for (let i = 0; i < 3; i++) {
-      c.fillStyle = i === 0 ? color : '#78849a';
+      c.fillStyle = i === 0 ? color : '#7b87a0';
       c.fillRect(side * (8 + i * 3) - 0.8, 19, 1.6, 2.8);
     }
     c.fillStyle = core;
   }
-  bloom(c, 0, 7, 39, 13, color, 0.52);
-  bloom(c, aim, 7, 12, 6, core, 0.84);
-  bloom(c, aim, 7, 65 + flash * 70, 1.4 + flash, color, 0.65);
-  const rail = c.createLinearGradient(0, 15, 0, 76);
-  rail.addColorStop(0, color);
-  rail.addColorStop(1, color + '00');
-  c.fillStyle = rail;
-  c.fillRect(-0.65, 15, 1.3, Math.min(61, Math.max(0, length - 15)));
-  if (flash) {
-    const pulse = age * 700 + 12;
+
+  bloom(c, 0, 7, 40, 13, color, 0.52);
+  bloom(c, aim, 7, 12.5, 6, core, 0.86);
+  bloom(c, aim, 7, 66 + flash * 74, 1.45 + flash, color, 0.66);
+
+  // Center telemetry energy rail
+  const railLen = Math.min(68, Math.max(0, length - 15));
+  if (railLen > 0) {
+    const rail = c.createLinearGradient(0, 15, 0, 15 + railLen);
+    rail.addColorStop(0, color);
+    rail.addColorStop(1, color + '00');
+    c.fillStyle = rail;
+    c.fillRect(-0.7, 15, 1.4, railLen);
+  }
+
+  // Diegetic vertical track ticks for moving gates (quiet motion telemetry)
+  if (moving && passedAt === null && length > 55) {
+    const scroll = reducedMotion ? 0 : (time * 24) % 16;
+    c.save();
+    c.strokeStyle = 'rgba(255, 86, 124, 0.55)';
+    c.lineWidth = 1.1;
+    c.beginPath();
+    for (let cy = 36 + scroll; cy < Math.min(length - 8, 120); cy += 16) {
+      c.moveTo(-3.2, cy + 2.5);
+      c.lineTo(0, cy);
+      c.lineTo(3.2, cy + 2.5);
+    }
+    c.stroke();
+    c.restore();
+  }
+
+  // Pass-clear energy pulse running away from the opening along the shaft
+  if (flash > 0) {
+    const pulse = age * 720 + 12;
     c.save();
     c.beginPath();
     c.rect(-radius, 0, 2 * radius, length);
     c.clip();
-    bloom(c, 0, pulse, 12, 48, color, flash);
-    bloom(c, 0, pulse, 2, 26, core, flash);
+    bloom(c, 0, pulse, 14, 52, color, flash);
+    bloom(c, 0, pulse, 2.4, 28, core, flash);
     c.restore();
   }
+
   c.restore();
 }

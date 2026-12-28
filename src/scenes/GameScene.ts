@@ -6,6 +6,9 @@ import { ParticleEmitter } from '../entities/Particles';
 import type { Pipe } from '../entities/Pipe';
 import { PipeManager } from '../entities/PipeManager';
 import { RewardManager } from '../entities/RewardManager';
+import { REWARD_META } from '../graphics/assets';
+import { chamferPath, drawKeyLegend, drawPanel, monoLabel } from '../graphics/ui-kit';
+import { HUD } from '../ui/HUD';
 import { COLORS } from '../utils/colors';
 import {
   AUTO_FLAP_ON_START,
@@ -49,8 +52,6 @@ import type {
   RewardType,
   Scene,
 } from '../utils/types';
-import { drawPanel } from '../graphics/ui-kit';
-import { HUD } from '../ui/HUD';
 import { getPauseButtons, renderPauseOverlay } from './PauseScene';
 
 /* ------------------------------------------------------------------ */
@@ -64,6 +65,15 @@ interface ButtonRect {
   y: number;
   w: number;
   h: number;
+}
+
+interface FloatingPop {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
 }
 
 function pointInRect(px: number, py: number, r: ButtonRect): boolean {
@@ -99,13 +109,6 @@ function rewardDuration(type: RewardType): number {
 /*  GameScene                                                          */
 /* ------------------------------------------------------------------ */
 
-/**
- * Core gameplay scene — manages the bird, pipes, rewards, particles,
- * collision detection, scoring, and the HUD overlay.
- *
- * Works in both Story and Infinite modes, configured via constructor
- * parameters.
- */
 export class GameScene implements Scene {
   private readonly mode: GameMode;
   private readonly difficulty: DifficultyParams;
@@ -129,7 +132,9 @@ export class GameScene implements Scene {
   private timer = 0;
   private deathTimer = 0;
   private gameTime = 0;
+  private visualTime = 0;
   private countdownRemaining = 0;
+  private countdownTotal = START_COUNTDOWN_DURATION;
   private ended = false;
   private hasStartedOnce = false;
   private deadTime = 0;
@@ -140,6 +145,7 @@ export class GameScene implements Scene {
   private invulnerable = 0;
   private speedMult = 1;
   private reducedMotion = false;
+  private pops: FloatingPop[] = [];
 
   // Rewards
   private activeRewards: ActiveReward[] = [];
@@ -189,7 +195,6 @@ export class GameScene implements Scene {
   /*  Lifecycle                                                        */
   /* ================================================================ */
 
-  /** Initialise entities and register input listeners. */
   enter(): void {
     this.bird = new Bird(this.birdSkin);
     this.bird.x = BIRD_X;
@@ -214,7 +219,9 @@ export class GameScene implements Scene {
     this.scaleFactor = 1;
     this.deathTimer = 0;
     this.gameTime = 0;
+    this.visualTime = 0;
     this.countdownRemaining = 0;
+    this.countdownTotal = START_COUNTDOWN_DURATION;
     this.ended = false;
     this.hasStartedOnce = false;
     this.deadTime = 0;
@@ -224,6 +231,7 @@ export class GameScene implements Scene {
     this.flashAlpha = 0;
     this.invulnerable = 0;
     this.speedMult = 1;
+    this.pops = [];
     this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     this.pauseSelectedIndex = 0;
     this.hud = new HUD();
@@ -232,8 +240,8 @@ export class GameScene implements Scene {
     this.registerListeners();
   }
 
-  /** Clean up input listeners. */
   exit(): void {
+    if (this.canvas) this.canvas.style.cursor = '';
     this.unregisterListeners();
   }
 
@@ -241,9 +249,7 @@ export class GameScene implements Scene {
   /*  Input                                                            */
   /* ================================================================ */
 
-  /** Handle abstract game input actions. */
   handleInput(action: InputAction): void {
-    // Pause menu input
     if (this.paused) {
       this.handlePauseInput(action);
       return;
@@ -270,22 +276,27 @@ export class GameScene implements Scene {
   /*  Update                                                           */
   /* ================================================================ */
 
-  /** Advance one simulation frame. */
   update(dt: number): void {
     if (this.paused) return;
+    this.visualTime += dt;
     this.tickEffects(dt);
 
     if (this.state === 'ready') {
       this.bird.idle(dt);
+      this.background.update(dt, 0);
       return;
     }
 
     if (this.state === 'countdown') {
-      if (!this.hasStartedOnce) this.bird.idle(dt);
+      if (!this.hasStartedOnce) {
+        this.bird.idle(dt);
+        this.background.update(dt, 0);
+      }
       const count = Math.ceil(this.countdownRemaining);
       this.countdownRemaining -= dt;
-      if (this.countdownRemaining > 0 && Math.ceil(this.countdownRemaining) < count)
+      if (this.countdownRemaining > 0 && Math.ceil(this.countdownRemaining) < count) {
         AudioManager.getInstance().playCount();
+      }
       if (this.countdownRemaining <= 0) {
         this.countdownRemaining = 0;
         this.state = 'playing';
@@ -372,16 +383,30 @@ export class GameScene implements Scene {
 
     // Score when the bird's center passes the pipe's center (classic timing).
     let passedCount = 0;
+    let passedPerfect = false;
     for (const pipe of pipes) {
       if (pipe.passedAt === null && pipe.x + pipe.width / 2 < this.bird.centerX) {
         pipe.passedAt = this.gameTime;
-        this.bird.crossGate(Math.abs(this.bird.centerY - pipe.gapY) < pipe.gapSize * 0.1);
+        const isPerfect = Math.abs(this.bird.centerY - pipe.gapY) < pipe.gapSize * 0.1;
+        this.bird.crossGate(isPerfect);
+        passedPerfect = passedPerfect || isPerfect;
         passedCount++;
       }
     }
     if (passedCount > 0) {
-      this.score += passedCount * this.scoreMultiplier;
+      const gained = passedCount * this.scoreMultiplier;
+      this.score += gained;
       AudioManager.getInstance().playScore();
+      if (!this.reducedMotion) {
+        this.pops.push({
+          x: this.bird.centerX - 24,
+          y: this.bird.centerY - 22,
+          text: passedPerfect ? `PERFECT +${gained}` : `+${gained}`,
+          color: passedPerfect ? '#ffe284' : '#7ef9ff',
+          life: 0.65,
+          maxLife: 0.65,
+        });
+      }
     }
 
     // Bottom edge fails; the top edge is intentionally safe.
@@ -404,11 +429,20 @@ export class GameScene implements Scene {
       if (collected) {
         this.activateReward(collected);
         AudioManager.getInstance().playReward(collected);
+        const meta = REWARD_META[collected];
+        this.particles.emit(this.bird.centerX, this.bird.centerY, 1, [meta.primary], {
+          kind: 'ring',
+          radiusMin: 18,
+          radiusMax: 20,
+          lifeMin: 0.36,
+          lifeMax: 0.36,
+        });
         this.particles.emit(
           this.bird.centerX,
           this.bird.centerY,
           REWARD_PARTICLE_COUNT,
-          COLORS.particles.reward,
+          [meta.primary, '#fff6df', meta.deep],
+          { kind: 'spark', speedMin: 1.6, speedMax: 4.2 },
         );
       }
     }
@@ -420,20 +454,31 @@ export class GameScene implements Scene {
   /*  Render                                                           */
   /* ================================================================ */
 
-  /** Draw the entire game frame. */
   render(ctx: CanvasRenderingContext2D): void {
     const shaking = this.shakeTime > 0 && this.shakeIntensity > 0;
     if (shaking) {
       const falloff = this.shakeTime / SHAKE_DURATION;
       const mag = this.shakeIntensity * falloff * falloff;
       ctx.save();
-      ctx.fillStyle = this.skyBottom; // hide edge gaps revealed by translation
+      ctx.fillStyle = this.skyBottom;
       ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
       ctx.translate((Math.random() * 2 - 1) * mag, (Math.random() * 2 - 1) * mag);
     }
 
-    // Background sky
-    this.background.render(ctx, this.skyTop, this.skyBottom);
+    // Background sunset harbor
+    this.background.render(ctx, this.skyTop, this.skyBottom, false, this.reducedMotion);
+
+    // Subtle slow-motion atmospheric rim vignette when slowmo is active
+    if (this.speedMult < 0.92) {
+      const strength = Math.min(1, (1 - this.speedMult) * 2) * 0.22;
+      ctx.save();
+      const slowVig = ctx.createRadialGradient(400, 225, 210, 400, 225, 500);
+      slowVig.addColorStop(0, 'rgba(130, 86, 255, 0)');
+      slowVig.addColorStop(1, `rgba(130, 86, 255, ${strength.toFixed(3)})`);
+      ctx.fillStyle = slowVig;
+      ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+      ctx.restore();
+    }
 
     // Pipes
     this.pipeManager.render(ctx, {
@@ -446,19 +491,36 @@ export class GameScene implements Scene {
     // Rewards
     this.rewardManager?.render(ctx);
 
-    // Bird (with shield glow if active)
+    // Bird (with sculpted Fresnel shield dome if active)
+    this.bird.render(ctx, this.scaleFactor, this.reducedMotion);
     if (this.hasReward('shield')) {
       this.renderShieldGlow(ctx);
     }
-    this.bird.render(ctx, this.scaleFactor, this.reducedMotion);
 
     // Particles
     this.particles.render(ctx);
 
+    // Floating rear-quarter gate pass telemetry pops (never obstructs ahead of pilot)
+    if (this.pops.length > 0) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 11px "IBM Plex Mono"';
+      for (const pop of this.pops) {
+        const ratio = Math.max(0, pop.life / pop.maxLife);
+        ctx.globalAlpha = Math.min(1, ratio * 1.4);
+        ctx.shadowColor = 'rgba(8, 8, 24, 0.85)';
+        ctx.shadowBlur = 6;
+        ctx.fillStyle = pop.color;
+        ctx.fillText(pop.text, pop.x, pop.y);
+      }
+      ctx.restore();
+    }
+
     if (shaking) ctx.restore();
 
     if (this.flashAlpha > 0) {
-      ctx.fillStyle = `rgba(255, 255, 255, ${this.flashAlpha})`;
+      ctx.fillStyle = `rgba(255, 248, 236, ${this.flashAlpha})`;
       ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
     }
 
@@ -508,14 +570,21 @@ export class GameScene implements Scene {
   private flapBird(): void {
     this.bird.flap();
     this.particles.emit(
-      this.bird.centerX - 6,
-      this.bird.centerY + 4,
+      this.bird.centerX - 18,
+      this.bird.centerY + 6,
       FLAP_PARTICLE_COUNT,
-      COLORS.particles.flap,
+      this.birdSkin === 'bee'
+        ? ['#fff4dc', '#76f7ee', '#ffbe70']
+        : ['#fff6e4', '#ffd894', '#dbe5ff'],
       {
-        direction: Math.PI * 0.75,
-        speedMin: 1,
-        speedMax: 2.5,
+        kind: 'wisp',
+        direction: Math.PI * 0.86,
+        speedMin: 1.5,
+        speedMax: 3.0,
+        lifeMin: 0.2,
+        lifeMax: 0.36,
+        radiusMin: 1.4,
+        radiusMax: 2.6,
       },
     );
     AudioManager.getInstance().playFlap();
@@ -531,6 +600,7 @@ export class GameScene implements Scene {
       this.activatePauseButton(this.pauseSelectedIndex);
     }
   }
+
   private pauseButtonAt(x: number, y: number): number {
     const { resume, quit, sound, music } = getPauseButtons();
     return [resume, quit, sound, music].findIndex((r) => pointInRect(x, y, r));
@@ -553,6 +623,7 @@ export class GameScene implements Scene {
         break;
     }
   }
+
   private resume(): void {
     this.paused = false;
     this.beginCountdown(RESUME_COUNTDOWN_DURATION);
@@ -562,9 +633,11 @@ export class GameScene implements Scene {
     if (this.state !== 'ready') return;
     this.beginCountdown(START_COUNTDOWN_DURATION);
   }
+
   private beginCountdown(duration: number) {
     this.state = 'countdown';
     this.countdownRemaining = duration;
+    this.countdownTotal = duration;
     AudioManager.getInstance().setMix('countdown');
     AudioManager.getInstance().playCount();
   }
@@ -598,8 +671,9 @@ export class GameScene implements Scene {
   private updateScale(dt: number, pipes: readonly Pipe[]): void {
     const target = this.hasReward('shrink') ? SHRINK_FACTOR : 1;
     const next = approachExp(this.scaleFactor, target, SHRINK_EASE_RATE, dt);
-    if (next > this.scaleFactor && this.collidesWithPipe(this.bird.getCollider(next), pipes))
+    if (next > this.scaleFactor && this.collidesWithPipe(this.bird.getCollider(next), pipes)) {
       return;
+    }
     this.scaleFactor = Math.abs(next - target) < 0.001 ? target : next;
   }
 
@@ -615,14 +689,22 @@ export class GameScene implements Scene {
     this.invulnerable = SHIELD_GRACE_DURATION;
     this.hitStop = SHIELD_HIT_STOP_DURATION;
     this.addShake(SHAKE_SHIELD_INTENSITY);
+    this.particles.emit(this.bird.centerX, this.bird.centerY, 1, ['#7ef4ff'], {
+      kind: 'ring',
+      radiusMin: 24,
+      radiusMax: 26,
+      lifeMin: 0.4,
+      lifeMax: 0.4,
+    });
     this.particles.emit(
       this.bird.centerX,
       this.bird.centerY,
       REWARD_PARTICLE_COUNT * 2,
-      COLORS.particles.reward,
+      ['#7ef4ff', '#d8fcff', '#2e9bff'],
       {
-        speedMin: 2,
-        speedMax: 5,
+        kind: 'spark',
+        speedMin: 2.2,
+        speedMax: 5.2,
       },
     );
     AudioManager.getInstance().breakShield();
@@ -639,6 +721,14 @@ export class GameScene implements Scene {
     this.shakeTime = Math.max(0, this.shakeTime - dt);
     if (this.shakeTime === 0) this.shakeIntensity = 0;
     this.flashAlpha = Math.max(0, this.flashAlpha - FLASH_DECAY_RATE * dt);
+
+    for (let i = this.pops.length - 1; i >= 0; i--) {
+      const pop = this.pops[i];
+      pop.life -= dt;
+      pop.y -= 28 * dt;
+      pop.x -= 18 * dt;
+      if (pop.life <= 0) this.pops.splice(i, 1);
+    }
   }
 
   private vibrate(ms: number): void {
@@ -665,13 +755,23 @@ export class GameScene implements Scene {
     this.bird.die(cause);
     this.hitStop = HIT_STOP_DURATION;
     this.addShake(SHAKE_DEATH_INTENSITY);
-    this.flashAlpha = this.reducedMotion ? 0.25 : 0.55;
+    this.flashAlpha = this.reducedMotion ? 0.22 : 0.48;
     AudioManager.getInstance().playCollision();
     this.particles.emit(
       this.bird.centerX,
       this.bird.centerY,
-      DEATH_PARTICLE_COUNT,
+      Math.ceil(DEATH_PARTICLE_COUNT * 0.7),
       COLORS.particles.death,
+      { kind: 'spark', speedMin: 1.8, speedMax: 5.2 },
+    );
+    this.particles.emit(
+      this.bird.centerX,
+      this.bird.centerY,
+      6,
+      this.birdSkin === 'bee'
+        ? ['#d43e22', '#ff8b40', '#2cc4c4']
+        : ['#2c427a', '#636cb0', '#f23330'],
+      { kind: 'feather', speedMin: 1.2, speedMax: 3.6, lifeMin: 0.55, lifeMax: 1.0, radiusMin: 2.8, radiusMax: 4.5 },
     );
     this.vibrate(40);
   }
@@ -679,7 +779,6 @@ export class GameScene implements Scene {
   /* -------- rewards -------- */
 
   private activateReward(type: RewardType): void {
-    // Refresh if already active
     this.activeRewards = this.activeRewards.filter((r) => r.type !== type);
 
     const duration = rewardDuration(type);
@@ -732,85 +831,209 @@ export class GameScene implements Scene {
 
   private renderShieldGlow(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    const r = 30 * Math.max(0.6, this.scaleFactor);
-    const g = ctx.createRadialGradient(
-      this.bird.centerX,
-      this.bird.centerY,
-      0,
-      this.bird.centerX,
-      this.bird.centerY,
-      r,
-    );
-    g.addColorStop(0, '#fff0');
-    g.addColorStop(0.75, '#70ecff40');
-    g.addColorStop(1, '#44aaffaa');
+    const cx = this.bird.centerX;
+    const cy = this.bird.centerY;
+    const r = 30 * Math.max(0.62, this.scaleFactor);
+    const spin = this.reducedMotion ? 0 : this.visualTime * 1.4;
+
+    // Translucent Fresnel protective energy dome
+    const g = ctx.createRadialGradient(cx - r * 0.25, cy - r * 0.25, r * 0.2, cx, cy, r);
+    g.addColorStop(0, 'rgba(220, 252, 255, 0.02)');
+    g.addColorStop(0.68, 'rgba(84, 224, 255, 0.14)');
+    g.addColorStop(0.92, 'rgba(92, 212, 255, 0.48)');
+    g.addColorStop(1, 'rgba(210, 250, 255, 0.68)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(
-      this.bird.centerX,
-      this.bird.centerY,
-      30 * Math.max(0.6, this.scaleFactor),
-      0,
-      Math.PI * 2,
-    );
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = COLORS.reward.shield;
-    ctx.globalAlpha = 0.5;
-    ctx.lineWidth = 2;
+
+    // Crisp outer rim & rotating specular shield arcs
+    ctx.strokeStyle = 'rgba(130, 238, 255, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.stroke();
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(spin);
+    ctx.strokeStyle = 'rgba(235, 253, 255, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 2.5, -2.55, -1.75);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 2.5, 0.65, 1.25);
+    ctx.stroke();
+    ctx.restore();
     ctx.restore();
   }
 
+  /** Cinematic, transparent launch prompt — keeps the pilot and setting sun unobstructed! */
   private renderReadyOverlay(ctx: CanvasRenderingContext2D): void {
-    const panel = { x: GAME_WIDTH / 2 - 174, y: GAME_HEIGHT / 2 - 46, w: 348, h: 96 };
-    drawPanel(ctx, panel);
+    const modeLabel =
+      this.mode === 'story' && this.levelConfig
+        ? `STORY MODE  //  STAGE ${String(this.levelConfig.level).padStart(2, '0')} OF 20`
+        : 'INFINITE MODE  //  HARBOR CORRIDOR';
 
-    ctx.font = '700 28px "Space Grotesk"';
+    ctx.save();
+    // Subtle translucent header telemetry strip at top
+    const topStrip = { x: GAME_WIDTH / 2 - 148, y: 20, w: 296, h: 26 };
+    chamferPath(ctx, topStrip, 5);
+    ctx.fillStyle = 'rgba(12, 12, 30, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 224, 184, 0.24)';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    monoLabel(ctx, modeLabel, GAME_WIDTH / 2, 33.5, 9.5, '#ffd089', 'center', '1.6px');
+
+    // Floating sleek launch bar positioned cleanly below the horizon
+    const bar = { x: GAME_WIDTH / 2 - 178, y: 318, w: 356, h: 62 };
+    drawPanel(ctx, bar, { chamfer: 9, alpha: 0.88 });
+    // Subtle top amber focus accent
+    ctx.save();
+    ctx.shadowColor = '#ffad49';
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = '#ffad49';
+    ctx.fillRect(bar.x + 22, bar.y - 0.5, 36, 2.2);
+    ctx.restore();
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fff5df';
-    ctx.fillText('Ready to fly?', GAME_WIDTH / 2, panel.y + 34);
+    ctx.font = '700 18.5px "Space Grotesk"';
+    ctx.fillStyle = '#fff6e4';
+    ctx.fillText('Ready for Takeoff', GAME_WIDTH / 2, bar.y + 21);
 
-    ctx.font = '700 14px "Space Grotesk"';
-    ctx.fillStyle = '#e2d4d5';
-    ctx.fillText('Tap, click or press Space to launch', GAME_WIDTH / 2, panel.y + 64);
+    const pulse = this.reducedMotion ? 1 : 0.74 + 0.26 * Math.sin(this.visualTime * 4);
+    ctx.globalAlpha = pulse;
+    if (matchMedia('(pointer: coarse)').matches) {
+      monoLabel(ctx, 'TAP ANYWHERE TO LAUNCH', GAME_WIDTH / 2, bar.y + 44, 10, '#ffd48f', 'center', '1.4px');
+    } else {
+      drawKeyLegend(
+        ctx,
+        [
+          { key: 'SPACE', action: 'Launch' },
+          { key: 'CLICK', action: 'Flap' },
+        ],
+        GAME_WIDTH / 2,
+        bar.y + 44,
+        'center',
+      );
+    }
+    ctx.restore();
   }
 
+  /** Animated circular aviation launch reticle — transparent, crisp, zero chunky box. */
   private renderCountdownOverlay(ctx: CanvasRenderingContext2D): void {
     const count = Math.max(1, Math.ceil(this.countdownRemaining));
-    const panel = { x: GAME_WIDTH / 2 - 88, y: GAME_HEIGHT / 2 - 92, w: 176, h: 176 };
-    drawPanel(ctx, panel);
+    const subFrac = this.countdownRemaining - Math.floor(this.countdownRemaining);
+    const totalRatio = Math.min(1, Math.max(0, this.countdownRemaining / Math.max(0.01, this.countdownTotal)));
+    const cx = GAME_WIDTH / 2;
+    const cy = 204;
+    const outerR = 64;
+    const innerR = 54;
 
-    ctx.font = '400 82px Anton';
+    ctx.save();
+    // Translucent obsidian reticle glass disc
+    const disc = ctx.createRadialGradient(cx, cy, 8, cx, cy, outerR);
+    disc.addColorStop(0, 'rgba(20, 19, 44, 0.82)');
+    disc.addColorStop(1, 'rgba(10, 10, 26, 0.9)');
+    ctx.fillStyle = disc;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle compass registration ticks around perimeter
+    ctx.strokeStyle = 'rgba(255, 230, 196, 0.22)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6;
+      const r0 = i % 3 === 0 ? outerR - 8 : outerR - 5;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * (outerR - 1), cy + Math.sin(a) * (outerR - 1));
+      ctx.stroke();
+    }
+
+    // Track ring
+    ctx.strokeStyle = 'rgba(255, 224, 186, 0.16)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Live depleting luminous amber progress arc
+    ctx.save();
+    ctx.shadowColor = 'rgba(255, 174, 72, 0.65)';
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = '#ffbc5c';
+    ctx.lineWidth = 3.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * totalRatio);
+    ctx.stroke();
+    ctx.restore();
+
+    // Scale-popping countdown display numeral
+    const popScale = this.reducedMotion ? 1 : 1 + 0.14 * Math.pow(subFrac, 3);
+    ctx.save();
+    ctx.translate(cx, cy - 3);
+    ctx.scale(popScale, popScale);
+    ctx.font = '400 68px Anton';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fff5df';
-    ctx.fillText(`${count}`, GAME_WIDTH / 2, GAME_HEIGHT / 2 - 10);
+    ctx.shadowColor = 'rgba(8, 7, 22, 0.75)';
+    ctx.shadowBlur = 12;
+    const numGrad = ctx.createLinearGradient(0, -32, 0, 32);
+    numGrad.addColorStop(0, '#fffef6');
+    numGrad.addColorStop(1, '#ffd48c');
+    ctx.fillStyle = numGrad;
+    ctx.fillText(String(count), 0, 0);
+    ctx.restore();
 
-    ctx.font = '700 14px "Space Grotesk"';
-    ctx.fillStyle = '#e2d4d5';
-    ctx.fillText('Get ready', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 48);
+    // Crisp translucent caption pill below reticle (always high contrast over horizon)
+    const capText = this.hasStartedOnce ? 'RESUMING FLIGHT' : 'LAUNCHING';
+    const capRect = { x: cx - 64, y: cy + outerR + 10, w: 128, h: 20 };
+    chamferPath(ctx, capRect, 4);
+    ctx.fillStyle = 'rgba(11, 11, 28, 0.8)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 214, 152, 0.28)';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+    monoLabel(ctx, capText, cx, capRect.y + 10.5, 9, '#ffd89a', 'center', '1.8px');
+    ctx.restore();
   }
 
   private renderDeadOverlay(ctx: CanvasRenderingContext2D): void {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.save();
+    const scrim = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
+    scrim.addColorStop(0, 'rgba(9, 8, 22, 0.18)');
+    scrim.addColorStop(1, 'rgba(9, 8, 22, 0.56)');
+    ctx.fillStyle = scrim;
     ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
     const panel = {
-      x: GAME_WIDTH / 2 - 154,
+      x: GAME_WIDTH / 2 - 166,
       y: GAME_HEIGHT - GROUND_HEIGHT - 54,
-      w: 308,
+      w: 332,
       h: 40,
     };
-    drawPanel(ctx, panel);
+    drawPanel(ctx, panel, { chamfer: 7, alpha: 0.94 });
 
-    ctx.font = '700 14px "Space Grotesk"';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fff5df';
-    ctx.globalAlpha = 0.72 + 0.28 * Math.sin(Date.now() / 400);
-    ctx.fillText('Tap, click, or press Enter to continue', GAME_WIDTH / 2, panel.y + panel.h / 2);
-    ctx.globalAlpha = 1;
+    const pulse = this.reducedMotion ? 1 : 0.76 + 0.24 * Math.sin(this.visualTime * 4.5);
+    ctx.globalAlpha = pulse;
+    drawKeyLegend(
+      ctx,
+      [
+        { key: 'ENTER', action: 'or' },
+        { key: 'TAP', action: 'View Flight Report' },
+      ],
+      GAME_WIDTH / 2,
+      panel.y + panel.h / 2,
+      'center',
+    );
+    ctx.restore();
   }
 
   private isOverlayActive(): boolean {
@@ -835,10 +1058,17 @@ export class GameScene implements Scene {
       this.mouseX = pos.x;
       this.mouseY = pos.y;
 
-      // Update pause menu hover
       if (this.paused) {
         const index = this.pauseButtonAt(pos.x, pos.y);
         if (index >= 0) this.pauseSelectedIndex = index;
+        this.canvas.style.cursor = index >= 0 ? 'pointer' : '';
+      } else if (
+        this.state === 'playing' &&
+        pointInRect(pos.x, pos.y, { x: 738, y: 8, w: 46, h: 50 })
+      ) {
+        this.canvas.style.cursor = 'pointer';
+      } else {
+        this.canvas.style.cursor = '';
       }
     };
 
@@ -860,7 +1090,6 @@ export class GameScene implements Scene {
         return;
       }
 
-      // Normal gameplay presses = flap
       this.handleFlap();
     };
 

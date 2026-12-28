@@ -59,19 +59,23 @@ export class Bird {
   public opacity: number = 1;
 
   private wingTime = 0;
-  // Render-only damped bank. Keep the collider on the flight plane.
+  // Render-only damped bank & trail history. Keep the collider on the flight plane.
   private bank = 0;
   private bankSpeed = 0;
   private age = 0;
   private visor = 0;
   private gateTime = -1;
   private perfect = false;
+  private trailY: number[] = [];
+  private trailSampleTimer = 0;
+
   approachGate(dt: number, distance: number, speed: number) {
     // Close the goggles shortly before crossing even at the fastest speed.
     const seconds = distance / (60 * speed);
     const target = seconds < 0.42 && distance > -42 ? 1 : 0;
     this.visor = approachExp(this.visor, target, target ? 17 : 10, dt);
   }
+
   crossGate(perfect: boolean) {
     this.perfect = perfect;
     this.gateTime = this.age;
@@ -135,6 +139,14 @@ export class Bird {
       this.velocity = Math.max(0, this.velocity);
       this.rotation = Math.max(this.rotation, -0.15);
     }
+
+    // Record compact render-only slipstream ribbon points at fixed cadence
+    this.trailSampleTimer += dt;
+    if (this.trailSampleTimer >= 1 / 45) {
+      this.trailSampleTimer = 0;
+      this.trailY.unshift(this.centerY);
+      if (this.trailY.length > 9) this.trailY.pop();
+    }
   }
 
   flap(): void {
@@ -154,6 +166,8 @@ export class Bird {
 
     ctx.save();
     ctx.globalAlpha = this.opacity;
+
+    // Ground contact shadow on the viaduct deck
     const ground = GAME_HEIGHT - GROUND_HEIGHT;
     const height = clamp((ground - this.centerY) / 165, 0, 1);
     if (height < 1) {
@@ -168,43 +182,70 @@ export class Bird {
       ctx.fillRect(-22, -22, 44, 44);
       ctx.restore();
     }
-    ctx.translate(this.centerX, this.centerY);
-    const progress = (this.age - this.gateTime) / 0.54;
+
+    const progress = (this.age - this.gateTime) / 0.56;
     const flare = this.isAlive && !reducedMotion && progress < 1 ? Math.sin(Math.PI * progress) : 0;
+
+    // Subtle aerodynamic slipstream ribbon behind the pilot in flight
+    if (this.isAlive && !reducedMotion && this.trailY.length >= 3) {
+      ctx.save();
+      const ribbonColor =
+        flare > 0 && this.perfect
+          ? 'rgba(255, 222, 128,'
+          : this.skin === 'bee'
+            ? 'rgba(110, 245, 236,'
+            : 'rgba(255, 236, 206,';
+      ctx.lineCap = 'round';
+      for (let i = 0; i < this.trailY.length - 1; i++) {
+        const a = (1 - i / (this.trailY.length - 1)) * (flare > 0 && this.perfect ? 0.44 : 0.2);
+        ctx.strokeStyle = `${ribbonColor} ${a.toFixed(3)})`;
+        ctx.lineWidth = (1 - i / this.trailY.length) * (flare > 0 && this.perfect ? 3.2 : 1.8) * scaleFactor;
+        ctx.beginPath();
+        ctx.moveTo(this.centerX - 18 - i * 8, this.trailY[i] + 3);
+        ctx.lineTo(this.centerX - 18 - (i + 1) * 8, this.trailY[i + 1] + 3);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.translate(this.centerX, this.centerY);
+
+    // Gate-pass slipstream rings & precision gold/cyan streaks
     if (flare > 0) {
       ctx.save();
       ctx.scale(scaleFactor, scaleFactor);
       ctx.globalCompositeOperation = 'lighter';
-      const accent = this.perfect ? '#ffe086' : '#77fff4';
+      const accent = this.perfect ? '#ffe28a' : '#77fff4';
       ctx.strokeStyle = accent;
       for (let i = 0; i < 2; i++) {
-        const size = 14 + progress * (i ? 31 : 23);
+        const size = 14 + progress * (i ? 32 : 23);
         ctx.beginPath();
         ctx.ellipse(
-          -10 - progress * (i ? 65 : 44),
+          -10 - progress * (i ? 66 : 44),
           0,
-          size * 0.32,
+          size * 0.3,
           size,
           -this.rotation * 0.3,
           0,
           2 * Math.PI,
         );
-        ctx.globalAlpha = flare * (1 - progress) * 0.6;
-        ctx.lineWidth = (1 - progress) * 2;
+        ctx.globalAlpha = flare * (1 - progress) * 0.62;
+        ctx.lineWidth = (1 - progress) * 2.1;
         ctx.stroke();
       }
       for (let i = 0; i < (this.perfect ? 14 : 7); i++) {
         const u = ((i * 13) % 17) / 17;
-        const x = -(12 + progress * (35 + u * 80)),
-          y = (i % 2 ? 1 : -1) * Math.sin(i * 4) * (6 + progress * 18);
+        const x = -(12 + progress * (35 + u * 82));
+        const y = (i % 2 ? 1 : -1) * Math.sin(i * 4) * (6 + progress * 18);
         ctx.globalAlpha = flare * (1 - u * 0.6);
         ctx.fillStyle = accent;
         ctx.beginPath();
-        ctx.ellipse(x, y, ((i % 3) + 1) * 2, 0.7 + u * 0.6, -y * 0.012, 0, Math.PI * 2);
+        ctx.ellipse(x, y, ((i % 3) + 1) * 2.1, 0.7 + u * 0.55, -y * 0.012, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     }
+
     ctx.scale(scaleFactor * sx, scaleFactor * sy);
     studio().bird(
       ctx,
@@ -220,6 +261,7 @@ export class Bird {
     );
     ctx.restore();
   }
+
   getCollider(scaleFactor: number = 1.0): BirdCollider {
     const s = Math.max(0.45, scaleFactor);
     return {
@@ -263,6 +305,8 @@ export class Bird {
     this.gateTime = -1;
     this.age = this.bank = this.bankSpeed = 0;
     this.hoverTime = 0;
+    this.trailY = [];
+    this.trailSampleTimer = 0;
   }
 
   die(cause: DeathCause = 'pipe'): void {

@@ -2,16 +2,18 @@
 
 Fly Swift or Ember across a harbor at sunset. Tap to climb and coast down between the harbor’s armored flight gates. Each clean pass earns a point.
 
-![Swift above the sunset harbor on the title screen, with Story Mode, Infinite Mode and audio controls](./assets/flappy.png)
+![Swift framed by the setting sun on the title screen, with Story Mode, Infinite Mode, pilot switcher and audio controls](./assets/flappy.png)
 
 ## Choose a flight
 
-- **Story Mode** has 20 levels. Stay airborne for 30 seconds to clear each one. Gaps narrow as the pace picks up, and towers start moving at level 8.
-- **Infinite Mode** lets you chase a high score on Easy, Medium, Hard or Impossible. Collect power-ups to double or triple your score, block one tower collision, slow time or shrink your bird.
+- **Story Mode** has 20 stages. Stay airborne for 30 seconds to clear each one—the top-right timer tracks remaining flight time with a live progress bar as gaps tighten and gates begin moving at stage 8.
+- **Infinite Mode** opens a flight briefing for Easy, Medium, Hard or Impossible with speed, tightness and hazard telemetry plus per-tier personal bests. Collect power-ups to double or triple your score, deploy a one-hit energy shield, slow time or shrink your bird.
 
-Amber lights mark fixed gates and rose lights mark moving ones. A turquoise pulse runs along the armor when you score. Fly through the center for a gold trail. Swift and Ember lower their goggles automatically.
+![Infinite Mode flight briefing showing power-up medallions and tier telemetry cards](./assets/briefing.jpg)
 
-![Ember leaving a turquoise gate with a burst of light behind its wings](./assets/flight.jpg)
+Amber lights mark fixed gates and rose lights with motion ticks mark moving ones. A turquoise pulse runs along the armor when you score, paired with a brief slipstream flare—or a gold trail for a center pass. Swift and Ember lower their metallic flight goggles automatically before each gate.
+
+![Ember clearing a turquoise gate across the layered sunset harbor as sunlight catches the next opening](./assets/flight.jpg)
 
 ## Controls
 
@@ -55,7 +57,7 @@ The [GitHub Pages workflow](./.github/workflows/deploy.yml) installs dependencie
 
 See the [design principles and review checklist](./docs/design.md) for the art direction, motion, sound and gameplay guidelines.
 
-- [Rendering](./src/graphics/flight-models.ts) uses an orthographic Three.js camera for the animated birds and pre-rendered towers. Canvas 2D combines them with the [harbor layers](./src/entities/Background.ts), particles and interface.
+- [Rendering](./src/graphics/flight-models.ts) uses an orthographic Three.js camera with material-differentiated lighting for the animated pilots and pre-baked [sentinel gates](./src/graphics/sentinel.ts). Canvas 2D composites them over six-layer seamless [harbor parallax](./src/entities/Background.ts), tailored particles, and the shared [aviation-telemetry UI kit](./src/graphics/ui-kit.ts).
 - [Physics](./src/engine/Physics.ts) keeps flight on a 2D plane. The [difficulty settings](./src/modes/DifficultyConfig.ts) control speed, gravity, spacing and tower movement.
 - [Audio](./src/audio/AudioManager.ts) uses Web Audio to mix local recordings, filter the soundtrack and vary the timing and pitch of effects.
 

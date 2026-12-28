@@ -1,5 +1,4 @@
-import { rewardIcon } from '../graphics/assets';
-import { COLORS } from '../utils/colors';
+import { REWARD_META, rewardIcon } from '../graphics/assets';
 import type { AABB, RewardType } from '../utils/types';
 
 const REWARD_SIZE = 30;
@@ -30,7 +29,7 @@ export class Reward {
     this.x -= scrollSpeed * dt * 60;
     this.time += dt;
     this.y = this.baseY + Math.sin(this.time * FLOAT_SPEED) * FLOAT_AMPLITUDE;
-    this.rotationAngle += dt * 0.7;
+    this.rotationAngle += dt * 1.15;
   }
 
   render(ctx: CanvasRenderingContext2D): void {
@@ -38,38 +37,54 @@ export class Reward {
 
     const cx = this.x + this.width / 2;
     const cy = this.y + this.height / 2;
-    const glowAlpha = 0.22 + (Math.sin(this.time * GLOW_SPEED) * 0.5 + 0.5) * 0.22;
-    const glowColorMap: Record<RewardType, string> = {
-      multiplier: COLORS.reward.multiplierGlow,
-      shield: COLORS.reward.shieldGlow,
-      slowmo: COLORS.reward.slowmoGlow,
-      shrink: COLORS.reward.shrinkGlow,
-    };
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * GLOW_SPEED);
+    const meta = REWARD_META[this.type];
 
     ctx.save();
-    ctx.globalAlpha = glowAlpha;
-    ctx.fillStyle = glowColorMap[this.type];
+    // Soft radial beacon aura
+    const auraR = this.width * (0.95 + pulse * 0.16);
+    const aura = ctx.createRadialGradient(cx, cy, 3, cx, cy, auraR);
+    aura.addColorStop(0, meta.primary + '70');
+    aura.addColorStop(0.52, meta.deep + '28');
+    aura.addColorStop(1, meta.deep + '00');
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(cx, cy, this.width * 0.86, 0, Math.PI * 2);
+    ctx.arc(cx, cy, auraR, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.globalAlpha = 0.35;
-    ctx.strokeStyle = '#fffaf0';
-    ctx.lineWidth = 1.5;
+    // Precision orbiting telemetry arcs (distinct enclosing silhouette)
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.translate(cx, cy);
+    ctx.save();
+    ctx.rotate(this.rotationAngle);
+    ctx.strokeStyle = meta.primary;
+    ctx.globalAlpha = 0.55 + pulse * 0.3;
+    ctx.lineWidth = 1.4;
+    const ringR = this.width * 0.67;
+    for (let i = 0; i < 2; i++) {
+      const start = i * Math.PI + 0.25;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, start, start + 1.05);
+      ctx.stroke();
+    }
+    // Orbiting specular glint pip
+    ctx.fillStyle = '#fffaf0';
+    ctx.globalAlpha = 0.9;
     ctx.beginPath();
-    ctx.arc(cx, cy, this.width * 0.72, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.arc(Math.cos(0.25) * ringR, Math.sin(0.25) * ringR, 1.5, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
 
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(0.85 + 0.15 * Math.cos(this.rotationAngle * 5), 1);
+    // Gently breathing emblem (subtle perspective rock)
+    const breathe = 0.95 + 0.05 * Math.cos(this.rotationAngle * 2.2);
+    ctx.scale(breathe, 1);
     ctx.drawImage(
       rewardIcon(this.type),
-      -this.width * 0.62,
-      -this.height * 0.62,
-      this.width * 1.24,
-      this.height * 1.24,
+      -this.width * 0.6,
+      -this.height * 0.6,
+      this.width * 1.2,
+      this.height * 1.2,
     );
     ctx.restore();
   }

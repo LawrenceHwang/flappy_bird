@@ -1,5 +1,5 @@
 import { AudioManager } from '../audio/AudioManager';
-import { drawButton, drawPanel, drawSceneTitle } from '../graphics/ui-kit';
+import { drawButton, drawKeyLegend, drawPanel, drawSceneTitle } from '../graphics/ui-kit';
 import { GAME_HEIGHT, GAME_WIDTH } from '../utils/constants';
 
 interface ButtonRect {
@@ -16,22 +16,22 @@ export interface PauseButtons {
   music: ButtonRect;
 }
 
-const PAUSE_PANEL = { x: GAME_WIDTH / 2 - 170, y: GAME_HEIGHT / 2 - 136, w: 340, h: 276 };
+const PAUSE_PANEL = { x: GAME_WIDTH / 2 - 178, y: GAME_HEIGHT / 2 - 152, w: 356, h: 304 };
 
 function pointInRect(px: number, py: number, r: ButtonRect): boolean {
   return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
 }
 
 export function getPauseButtons(): PauseButtons {
-  const btnW = 212;
-  const btnH = 52;
+  const btnW = 264;
+  const btnH = 48;
   const cx = GAME_WIDTH / 2 - btnW / 2;
 
   return {
-    resume: { x: cx, y: PAUSE_PANEL.y + 82, w: btnW, h: btnH },
-    quit: { x: cx, y: PAUSE_PANEL.y + 148, w: btnW, h: btnH },
-    sound: { x: GAME_WIDTH / 2 - 133, y: PAUSE_PANEL.y + 214, w: 128, h: 42 },
-    music: { x: GAME_WIDTH / 2 + 5, y: PAUSE_PANEL.y + 214, w: 128, h: 42 },
+    resume: { x: cx, y: PAUSE_PANEL.y + 102, w: btnW, h: btnH },
+    quit: { x: cx, y: PAUSE_PANEL.y + 160, w: btnW, h: btnH },
+    sound: { x: cx, y: PAUSE_PANEL.y + 220, w: 126, h: 40 },
+    music: { x: cx + 138, y: PAUSE_PANEL.y + 220, w: 126, h: 40 },
   };
 }
 
@@ -41,21 +41,35 @@ export function renderPauseOverlay(
   mousePos: { x: number; y: number },
 ): void {
   const buttons = getPauseButtons();
-  const soundEnabled = !AudioManager.getInstance().muted;
+  const audio = AudioManager.getInstance();
+  const soundEnabled = !audio.muted;
+  const musicEnabled = audio.musicEnabled;
 
-  ctx.fillStyle = 'rgba(27, 73, 110, 0.42)';
+  // Cohesive deep twilight indigo dimming scrim (replaces mismatched teal wash)
+  ctx.save();
+  const scrim = ctx.createRadialGradient(
+    GAME_WIDTH / 2,
+    GAME_HEIGHT / 2,
+    80,
+    GAME_WIDTH / 2,
+    GAME_HEIGHT / 2,
+    480,
+  );
+  scrim.addColorStop(0, 'rgba(11, 10, 28, 0.56)');
+  scrim.addColorStop(1, 'rgba(7, 7, 20, 0.78)');
+  ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
-  drawPanel(ctx, PAUSE_PANEL);
+  drawPanel(ctx, PAUSE_PANEL, { eyebrow: 'SYSTEMS HOLD' });
   drawSceneTitle(ctx, {
     x: GAME_WIDTH / 2,
-    y: PAUSE_PANEL.y + 48,
+    y: PAUSE_PANEL.y + 56,
     title: 'Paused',
     width: 220,
   });
 
   drawButton(ctx, buttons.resume, {
-    label: 'Resume',
+    label: 'Resume Flight',
     hovered: pointInRect(mousePos.x, mousePos.y, buttons.resume),
     selected: selectedIndex === 0,
   });
@@ -68,14 +82,29 @@ export function renderPauseOverlay(
 
   drawButton(ctx, buttons.sound, {
     label: soundEnabled ? 'Sound On' : 'Sound Off',
+    statusDot: soundEnabled ? 'on' : 'off',
     hovered: pointInRect(mousePos.x, mousePos.y, buttons.sound),
     selected: selectedIndex === 2,
     compact: true,
   });
+
   drawButton(ctx, buttons.music, {
-    label: AudioManager.getInstance().musicEnabled ? 'Music On' : 'Music Off',
+    label: musicEnabled ? 'Music On' : 'Music Off',
+    statusDot: musicEnabled ? 'on' : 'off',
     hovered: pointInRect(mousePos.x, mousePos.y, buttons.music),
     selected: selectedIndex === 3,
     compact: true,
   });
+
+  drawKeyLegend(
+    ctx,
+    [
+      { key: 'ESC', action: 'Resume' },
+      { key: 'ENTER', action: 'Confirm' },
+    ],
+    GAME_WIDTH / 2,
+    PAUSE_PANEL.y + PAUSE_PANEL.h - 19,
+    'center',
+  );
+  ctx.restore();
 }
