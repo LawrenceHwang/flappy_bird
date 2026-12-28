@@ -12,6 +12,7 @@ const buttons = [
   [622, 361, 30, 30],
   [703, 36, 32, 32],
   [746, 36, 32, 32],
+  [660, 36, 32, 32],
 ];
 function icon(c: C, path: string, color = 'white', width = 1.8) {
   c.lineJoin = c.lineCap = 'round';
@@ -89,6 +90,9 @@ export class MenuScene implements Scene {
           : document.documentElement.requestFullscreen();
         void task.catch(() => {});
       },
+      () => {
+        this.audio.musicEnabled = !this.audio.musicEnabled;
+      },
     ];
   }
   private change(direction: number) {
@@ -122,6 +126,7 @@ export class MenuScene implements Scene {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.key)) {
       e.preventDefault();
       this.selected = 1 - this.selected;
+      this.audio.playClick();
     }
     if (e.code === 'KeyS') this.change(1);
   };
@@ -195,7 +200,7 @@ export class MenuScene implements Scene {
     c.fillStyle = '#fff7e8';
     c.fillText(this.audio.birdSkin === 'bee' ? 'EMBER' : 'SWIFT', 552, 361);
     c.letterSpacing = '0px';
-    for (let i = 2; i < 6; i++) {
+    for (let i = 2; i < buttons.length; i++) {
       if (i === 5 && !document.fullscreenEnabled) continue;
       const [x, y] = buttons[i];
       c.save();
@@ -216,6 +221,19 @@ export class MenuScene implements Scene {
         c.fillStyle = 'white';
         c.fill(new Path2D('M-10 -3H-6L0 -9V9L-6 3H-10Z'));
         icon(c, this.audio.muted ? 'M4 -4L10 4M4 4L10 -4' : 'M4 -4Q8 0 4 4 M7 -7Q15 0 7 7');
+      }
+      if (i === 6) {
+        icon(c, 'M-4 5V-5L6 -7V3 M-4 -2L6 -4', 'white', 1.6);
+        c.fillStyle = 'white';
+        for (const [u, v] of [
+          [-6, 5],
+          [4, 3],
+        ]) {
+          c.beginPath();
+          c.ellipse(u, v, 3, 2.3, -0.3, 0, Math.PI * 2);
+          c.fill();
+        }
+        if (!this.audio.musicEnabled) icon(c, 'M-8 -8L8 8', '#ff935c', 2.5);
       }
       if (i === 5) icon(c, 'M-7 -2V-7H-2 M2 -7H7V-2 M7 2V7H2 M-2 7H-7V2');
       c.restore();

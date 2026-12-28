@@ -13,6 +13,7 @@ export interface PauseButtons {
   resume: ButtonRect;
   quit: ButtonRect;
   sound: ButtonRect;
+  music: ButtonRect;
 }
 
 const PAUSE_PANEL = { x: GAME_WIDTH / 2 - 170, y: GAME_HEIGHT / 2 - 136, w: 340, h: 276 };
@@ -29,7 +30,8 @@ export function getPauseButtons(): PauseButtons {
   return {
     resume: { x: cx, y: PAUSE_PANEL.y + 82, w: btnW, h: btnH },
     quit: { x: cx, y: PAUSE_PANEL.y + 148, w: btnW, h: btnH },
-    sound: { x: GAME_WIDTH / 2 - 78, y: PAUSE_PANEL.y + 214, w: 156, h: 42 },
+    sound: { x: GAME_WIDTH / 2 - 133, y: PAUSE_PANEL.y + 214, w: 128, h: 42 },
+    music: { x: GAME_WIDTH / 2 + 5, y: PAUSE_PANEL.y + 214, w: 128, h: 42 },
   };
 }
 
@@ -68,6 +70,12 @@ export function renderPauseOverlay(
     label: soundEnabled ? 'Sound On' : 'Sound Off',
     hovered: pointInRect(mousePos.x, mousePos.y, buttons.sound),
     selected: selectedIndex === 2,
+    compact: true,
+  });
+  drawButton(ctx, buttons.music, {
+    label: AudioManager.getInstance().musicEnabled ? 'Music On' : 'Music Off',
+    hovered: pointInRect(mousePos.x, mousePos.y, buttons.music),
+    selected: selectedIndex === 3,
     compact: true,
   });
 }

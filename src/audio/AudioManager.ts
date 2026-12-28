@@ -1,65 +1,58 @@
 import { STORAGE_SETTINGS_KEY } from '../utils/constants';
-import type { BirdSkin } from '../utils/types';
+import type { BirdSkin, RewardType } from '../utils/types';
+import track from './clips/afterglow.mp3';
+import wingA from './clips/wing-a.wav';
+import wingB from './clips/wing-b.wav';
+import impact from './clips/impact.wav';
+import ping from './clips/ping.wav';
 
+const clips = { wingA, wingB, impact, ping, track };
+type Clip = keyof typeof clips;
 const DEFAULT_BIRD_SKIN: BirdSkin = 'default';
-
 function isBirdSkin(value: unknown): value is BirdSkin {
   return value === 'default' || value === 'bee';
 }
-
-/** Persisted audio settings shape. */
 interface AudioSettings {
   muted: boolean;
   musicEnabled: boolean;
   birdSkin: BirdSkin;
 }
 
-/**
- * Procedural audio engine for the Flappy Bird game.
- *
- * All sounds are generated via Web Audio API — no external audio files.
- * The singleton is obtained via `AudioManager.getInstance()`.
- * Call `init()` from a user-gesture event handler to satisfy browser
- * autoplay policy before playing any sound.
- */
+// Level, low-pass cutoff (Hz), smoothing time constant (seconds).
+const mixes = {
+  menu: [0.17, 3200, 0.22],
+  ready: [0.14, 1700, 0.18],
+  countdown: [0.21, 5200, 0.2],
+  flight: [0.34, 18500, 0.08],
+  slowmo: [0.26, 1250, 0.16],
+  paused: [0.09, 710, 0.075],
+  impact: [0, 420, 0.035],
+  result: [0.12, 2300, 0.32],
+} as const;
+type Mix = keyof typeof mixes;
+type Graph = {
+  ctx: AudioContext;
+  master: GainNode;
+  music: GainNode;
+  filter: BiquadFilterNode;
+  buffers: Map<Clip, AudioBuffer>;
+  loading: Map<Clip, Promise<void>>;
+};
+
+// The music transport runs continuously so every retry and level transition
+// can change the mix without replaying the opening phrase.
 export class AudioManager {
-  /* ------------------------------------------------------------------ */
-  /*  Singleton                                                          */
-  /* ------------------------------------------------------------------ */
-
   private static instance: AudioManager | null = null;
-
-  /** Return the singleton instance, creating it on first access. */
   static getInstance(): AudioManager {
-    if (!AudioManager.instance) {
-      AudioManager.instance = new AudioManager();
-    }
-    return AudioManager.instance;
+    return (this.instance ??= new AudioManager());
   }
-
-  /* ------------------------------------------------------------------ */
-  /*  Internal state                                                     */
-  /* ------------------------------------------------------------------ */
-
-  private ctx: AudioContext | null = null;
-  private masterGain: GainNode | null = null;
-  private musicGain: GainNode | null = null;
-  private musicOscillators: OscillatorNode[] = [];
-  private musicInterval: ReturnType<typeof setInterval> | null = null;
+  private graph?: Graph;
+  private mix: Mix = 'menu';
+  private wingIndex = 0;
+  private lastWing = -1;
   private _muted: boolean;
   private _musicEnabled: boolean;
   private _birdSkin: BirdSkin;
-  private initialized = false;
-  /** Guard against concurrent calls to init() racing each other. */
-  private initPromise: Promise<void> | null = null;
-
-  /** Gain applied to the music bus — loud enough to hear, soft enough for background. */
-  private static readonly MUSIC_GAIN = 0.65;
-
-  /* ------------------------------------------------------------------ */
-  /*  Construction & initialisation                                      */
-  /* ------------------------------------------------------------------ */
-
   private constructor() {
     const settings = this.loadSettings();
     this._muted = settings.muted;
@@ -67,388 +60,201 @@ export class AudioManager {
     this._birdSkin = settings.birdSkin;
   }
 
-  /**
-   * Resume (or create) the AudioContext.
-   * **Must** be called inside a user-gesture event handler (click / keydown)
-   * to satisfy browser autoplay policy.
-   * Concurrent calls are coalesced — only one initialization runs at a time.
-   */
-  async init(): Promise<void> {
-    if (this.initialized) return;
-    if (this.initPromise) return this.initPromise;
-
-    this.initPromise = this._doInit();
-    try {
-      await this.initPromise;
-    } finally {
-      this.initPromise = null;
-    }
-  }
-
-  private async _doInit(): Promise<void> {
-    if (this.initialized) return;
-
+  /** Called in capture phase, including when a scene consumes the gesture. */
+  init = () => {
     if (typeof AudioContext === 'undefined') return;
-
-    try {
-      this.ctx = new AudioContext();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this._muted ? 0 : 1;
-      this.masterGain.connect(this.ctx.destination);
-
-      this.musicGain = this.ctx.createGain();
-      this.musicGain.gain.value = this._musicEnabled ? AudioManager.MUSIC_GAIN : 0;
-      this.musicGain.connect(this.masterGain);
-
-      if (this.ctx.state === 'suspended') {
-        await this.ctx.resume();
+    if (!this.graph) {
+      try {
+        const ctx = new AudioContext({ latencyHint: 'interactive' });
+        const master = ctx.createGain(),
+          music = ctx.createGain(),
+          filter = ctx.createBiquadFilter();
+        master.gain.value = this.muted ? 0 : 1;
+        music.gain.value = 0;
+        filter.type = 'lowpass';
+        filter.Q.value = -3;
+        filter.connect(music).connect(master).connect(ctx.destination);
+        const graph: Graph = { ctx, master, music, filter, buffers: new Map(), loading: new Map() };
+        this.graph = graph;
+        this.applyMix();
+        for (const name of Object.keys(clips) as Clip[])
+          graph.loading.set(name, this.load(graph, name));
+      } catch {
+        return;
       }
-
-      this.initialized = true;
+    }
+    const ctx = this.graph.ctx;
+    if (ctx.state !== 'running' && !document.hidden) void ctx.resume().catch(() => {});
+  };
+  private async load(graph: Graph, name: Clip) {
+    try {
+      const response = await fetch(clips[name]);
+      if (!response.ok) throw new Error(String(response.status));
+      const buffer = await graph.ctx.decodeAudioData(await response.arrayBuffer());
+      if (this.graph !== graph) return;
+      graph.buffers.set(name, buffer);
+      if (name === 'track') {
+        const source = graph.ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        source.connect(graph.filter);
+        source.start();
+      }
     } catch {
-      // AudioContext not supported — all play* methods become no-ops.
-      this.ctx = null;
-      this.masterGain = null;
-      this.musicGain = null;
+      console.warn('Audio clip unavailable:', name);
+    } finally {
+      graph.loading.delete(name);
     }
   }
-
-  /* ------------------------------------------------------------------ */
-  /*  Getters / setters                                                  */
-  /* ------------------------------------------------------------------ */
-
-  /** Whether all audio output is muted. */
-  get muted(): boolean {
+  visibility = () => {
+    const ctx = this.graph?.ctx;
+    if (!ctx) return;
+    void (document.hidden ? ctx.suspend() : ctx.resume()).catch(() => {});
+  };
+  destroy() {
+    const graph = this.graph;
+    this.graph = undefined;
+    this.lastWing = -1;
+    if (graph) void graph.ctx.close().catch(() => {});
+  }
+  get muted() {
     return this._muted;
   }
-
   set muted(value: boolean) {
     this._muted = value;
-    if (this.masterGain) {
-      this.masterGain.gain.value = value ? 0 : 1;
-    }
     this.saveSettings();
+    const g = this.graph;
+    if (g) g.master.gain.setTargetAtTime(value ? 0 : 1, g.ctx.currentTime, 0.007);
+    if (!value) this.playClick();
   }
-
-  /** Whether background music is enabled. */
-  get musicEnabled(): boolean {
+  get musicEnabled() {
     return this._musicEnabled;
   }
-
   set musicEnabled(value: boolean) {
     this._musicEnabled = value;
-    if (this.musicGain) {
-      this.musicGain.gain.value = value ? AudioManager.MUSIC_GAIN : 0;
-    }
-    if (!value) {
-      this.stopMusic();
-    }
     this.saveSettings();
+    this.applyMix();
+    this.playClick();
   }
-
-  /** Currently selected cosmetic bird skin. */
-  get birdSkin(): BirdSkin {
+  get birdSkin() {
     return this._birdSkin;
   }
-
   set birdSkin(value: BirdSkin) {
     this._birdSkin = value;
     this.saveSettings();
   }
-
-  /** Set master volume (0 – 1). */
-  setVolume(volume: number): void {
-    const clamped = Math.max(0, Math.min(1, volume));
-    if (this.masterGain) {
-      this.masterGain.gain.value = this._muted ? 0 : clamped;
-    }
+  setMix(mode: Mix) {
+    this.mix = mode;
+    this.applyMix();
   }
-
-  /* ------------------------------------------------------------------ */
-  /*  Sound effects                                                      */
-  /* ------------------------------------------------------------------ */
-
-  /** Short sine-wave chirp sweeping 400 → 700 Hz over 80 ms. */
-  playFlap(): void {
-    if (!this.canPlay()) return;
-    const ctx = this.ctx!;
-    const now = ctx.currentTime;
-
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(400, now);
-    osc.frequency.linearRampToValueAtTime(700, now + 0.08);
-
-    gain.gain.setValueAtTime(0.3, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-
-    osc.connect(gain).connect(this.masterGain!);
-    osc.start(now);
-    osc.stop(now + 0.1);
+  private applyMix() {
+    const g = this.graph;
+    if (!g) return;
+    const [volume, hz, smooth] = mixes[this.mix];
+    const t = g.ctx.currentTime;
+    g.music.gain.setTargetAtTime(
+      this.musicEnabled ? volume : 0,
+      t,
+      this.musicEnabled ? smooth : 0.025,
+    );
+    g.filter.frequency.setTargetAtTime(hz, t, smooth);
   }
-
-  /** Pleasant ding — 800 Hz sine, 150 ms, smooth decay. */
-  playScore(): void {
-    if (!this.canPlay()) return;
-    const ctx = this.ctx!;
-    const now = ctx.currentTime;
-
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 800;
-
-    gain.gain.setValueAtTime(0.3, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-
-    osc.connect(gain).connect(this.masterGain!);
-    osc.start(now);
-    osc.stop(now + 0.2);
-  }
-
-  /** Low thud — filtered noise burst at 150 Hz, 200 ms. */
-  playCollision(): void {
-    if (!this.canPlay()) return;
-    const ctx = this.ctx!;
-    const now = ctx.currentTime;
-
-    // White-noise buffer
-    const bufferSize = ctx.sampleRate * 0.2;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 150;
-    filter.Q.value = 1;
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.5, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-
-    source.connect(filter).connect(gain).connect(this.masterGain!);
-    source.start(now);
-    source.stop(now + 0.25);
-  }
-
-  /** Rising arpeggio — C5, E5, G5 (523, 659, 784 Hz), each 60 ms. */
-  playReward(): void {
-    if (!this.canPlay()) return;
-    const ctx = this.ctx!;
-    const now = ctx.currentTime;
-    const notes = [523, 659, 784];
-
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-
-      const start = now + i * 0.05;
-      gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(0.25, start + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.06);
-
-      osc.connect(gain).connect(this.masterGain!);
-      osc.start(start);
-      osc.stop(start + 0.08);
-    });
-  }
-
-  /** Ascending scale fanfare — 5 notes (C5 → G5), each 100 ms. */
-  playLevelComplete(): void {
-    if (!this.canPlay()) return;
-    const ctx = this.ctx!;
-    const now = ctx.currentTime;
-    const notes = [523, 587, 659, 698, 784]; // C5 D5 E5 F5 G5
-
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-
-      const start = now + i * 0.1;
-      gain.gain.setValueAtTime(0.25, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.1);
-
-      osc.connect(gain).connect(this.masterGain!);
-      osc.start(start);
-      osc.stop(start + 0.15);
-    });
-  }
-
-  /** Descending sad tones — 3 notes going down, 150 ms each. */
-  playGameOver(): void {
-    if (!this.canPlay()) return;
-    const ctx = this.ctx!;
-    const now = ctx.currentTime;
-    const notes = [523, 440, 349]; // C5 → A4 → F4
-
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-
-      const start = now + i * 0.15;
-      gain.gain.setValueAtTime(0.25, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.15);
-
-      osc.connect(gain).connect(this.masterGain!);
-      osc.start(start);
-      osc.stop(start + 0.2);
-    });
-  }
-
-  /** UI click — very short 1 000 Hz sine, 30 ms. */
-  playClick(): void {
-    if (!this.canPlay()) return;
-    const ctx = this.ctx!;
-    const now = ctx.currentTime;
-
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 1000;
-
-    gain.gain.setValueAtTime(0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
-
-    osc.connect(gain).connect(this.masterGain!);
-    osc.start(now);
-    osc.stop(now + 0.05);
-  }
-
-  /* ------------------------------------------------------------------ */
-  /*  Background music                                                   */
-  /* ------------------------------------------------------------------ */
-
-  /**
-   * Start a relaxing but catchy looping groove using airy pads,
-   * a gentle bass pulse, and a light arpeggio motif.
-   */
-  startMusic(): void {
-    if (!this.canPlay() || !this._musicEnabled) return;
-    if (this.musicInterval) return; // already playing
-
-    this.playChordProgression();
-    this.musicInterval = setInterval(() => {
-      this.playChordProgression();
-    }, 8000);
-  }
-
-  /** Fade out and stop background music. */
-  stopMusic(): void {
-    if (this.musicInterval) {
-      clearInterval(this.musicInterval);
-      this.musicInterval = null;
-    }
-    this.cleanupMusicOscillators();
-  }
-
-  /* ------------------------------------------------------------------ */
-  /*  Private helpers                                                     */
-  /* ------------------------------------------------------------------ */
-
-  /** Whether the audio system is ready and unmuted. */
-  private canPlay(): boolean {
-    return this.initialized && this.ctx !== null && !this._muted;
-  }
-
-  /**
-   * Play one 8-second music cycle.
-   * Each 2-second bar has:
-   * - a soft sustained pad chord
-   * - a warm bass pulse on the root
-   * - a light off-beat arpeggio so the loop feels beaty and memorable
-   */
-  private playChordProgression(): void {
-    if (!this.ctx || !this.musicGain) return;
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-
-    this.cleanupMusicOscillators();
-
-    const chords: number[][] = [
-      [261.63, 329.63, 392.0], // Cmaj
-      [220.0, 261.63, 329.63], // Am7/C feel
-      [196.0, 246.94, 293.66], // G
-      [174.61, 220.0, 261.63], // F
-    ];
-    const roots = [130.81, 110.0, 98.0, 87.31];
-    const chordDuration = 2;
-
-    chords.forEach((chord, ci) => {
-      const chordStart = now + ci * chordDuration;
-
-      chord.forEach((freq, noteIndex) => {
-        this.scheduleMusicNote(freq, chordStart, chordDuration, 0.055, 'sine');
-        this.scheduleMusicNote(freq * 1.002, chordStart, chordDuration, 0.030, 'triangle');
-
-        const arpeggioTimes = [0.32, 0.82, 1.32, 1.72];
-        arpeggioTimes.forEach((offset, arpIndex) => {
-          const arpFreq = chord[(noteIndex + arpIndex) % chord.length] * 2;
-          this.scheduleMusicNote(arpFreq, chordStart + offset, 0.16, 0.025, 'triangle');
-        });
+  // Preserve natural onsets. Shortened UI transients get a release envelope.
+  private cue(
+    name: Exclude<Clip, 'track'>,
+    volume: number,
+    rate = 1,
+    delay = 0,
+    length = Infinity,
+    pan = 0,
+  ) {
+    const graph = this.graph;
+    if (!graph || this.muted || document.hidden) return;
+    const { ctx, master } = graph;
+    const trigger = () => {
+      const buffer = graph.buffers.get(name);
+      if (!buffer || this.graph !== graph || this.muted || document.hidden) return;
+      const src = ctx.createBufferSource(),
+        gain = ctx.createGain();
+      src.buffer = buffer;
+      src.playbackRate.value = rate;
+      const start = ctx.currentTime + delay;
+      const duration = Math.min(length, buffer.duration / rate);
+      gain.gain.setValueAtTime(volume, start);
+      gain.gain.setValueAtTime(volume, start + duration * 0.55);
+      gain.gain.linearRampToValueAtTime(0, start + duration);
+      src.connect(gain);
+      if (pan && ctx.createStereoPanner) {
+        const p = ctx.createStereoPanner();
+        p.pan.value = pan;
+        gain.connect(p).connect(master);
+      } else gain.connect(master);
+      src.start(start);
+      src.stop(start + duration);
+    };
+    if (graph.buffers.has(name)) trigger();
+    else {
+      // Allow the very first menu click to finish decoding. Drop stale events.
+      const when = performance.now();
+      void graph.loading.get(name)?.then(() => {
+        if (performance.now() - when < 140) trigger();
       });
-
-      const root = roots[ci];
-      [0, 0.95].forEach((offset) => {
-        this.scheduleMusicNote(root, chordStart + offset, 0.34, 0.050, 'sine');
-        this.scheduleMusicNote(root * 2, chordStart + offset + 0.05, 0.18, 0.022, 'triangle');
-      });
-    });
-  }
-
-  /** Schedule one softly shaped note for the music bed. */
-  private scheduleMusicNote(
-    frequency: number,
-    start: number,
-    duration: number,
-    peakGain: number,
-    type: OscillatorType,
-  ): void {
-    if (!this.ctx || !this.musicGain) return;
-
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-
-    osc.type = type;
-    osc.frequency.setValueAtTime(frequency, start);
-
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(peakGain, start + Math.min(0.08, duration * 0.35));
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-
-    osc.connect(gain).connect(this.musicGain);
-    osc.start(start);
-    osc.stop(start + duration + 0.02);
-    this.musicOscillators.push(osc);
-  }
-
-  /** Disconnect and clear all music oscillator references. */
-  private cleanupMusicOscillators(): void {
-    for (const osc of this.musicOscillators) {
-      try {
-        osc.disconnect();
-      } catch {
-        // Already stopped / disconnected — safe to ignore.
-      }
     }
-    this.musicOscillators = [];
   }
-
-  /* ------------------------------------------------------------------ */
-  /*  Persistence                                                        */
-  /* ------------------------------------------------------------------ */
+  playClick() {
+    this.cue('impact', 0.2, 2.15, 0, 0.044);
+    this.cue('ping', 0.085, 0.66, 0, 0.085);
+  }
+  playFlap() {
+    const t = this.graph?.ctx.currentTime ?? 0;
+    const rapid = t - this.lastWing < 0.16;
+    this.lastWing = t;
+    const i = this.wingIndex++ % 4;
+    const rate = [1.09, 1.15, 1.02, 1.08][i] * (this.birdSkin === 'bee' ? 1.17 : 1);
+    this.cue(i % 2 ? 'wingB' : 'wingA', rapid ? 0.23 : 0.43, rate, 0, 0.21, i % 2 ? 0.1 : -0.1);
+  }
+  playCount() {
+    this.cue('impact', 0.27, 1.7, 0, 0.09);
+    this.cue('ping', 0.18, 0.66, 0, 0.14);
+  }
+  launch(slowmo = false) {
+    this.setMix(slowmo ? 'slowmo' : 'flight');
+    this.cue('wingB', 0.26, 0.66, 0, 0.35, 0.35);
+    this.cue('ping', 0.24, 1, 0, 0.36);
+  }
+  playScore() {
+    this.cue('ping', 0.25, 1.058, 0, 0.32);
+    this.cue('ping', 0.08, 1.586, 0.085, 0.23, 0.27);
+  }
+  playCollision() {
+    this.setMix('impact');
+    this.cue('impact', 0.72, 0.94);
+    this.cue('wingA', 0.34, 0.48, 0.04);
+    this.cue('ping', 0.14, 0.265, 0.08, 0.95);
+  }
+  playReward(type: RewardType) {
+    if (type === 'slowmo') this.setMix('slowmo');
+    const rate = { multiplier: 1.586, shield: 0.793, slowmo: 0.529, shrink: 1.188 }[type];
+    this.cue('wingA', 0.29, 1.35);
+    this.cue('ping', 0.3, rate, 0, 0.45, -0.2);
+    this.cue('ping', 0.22, rate * 1.5, 0.1, 0.45, 0.25);
+  }
+  breakShield() {
+    this.cue('impact', 0.56, 1.65);
+    this.cue('ping', 0.17, 1.59, 0, 0.15);
+    this.cue('wingB', 0.45, 0.75);
+  }
+  playLevelComplete() {
+    this.setMix('result');
+    this.cue('wingB', 0.45, 0.61);
+    for (const [i, rate] of [0.529, 0.793, 1.058, 1.586].entries())
+      this.cue('ping', 0.3 - i * 0.034, rate, i * 0.097, 0.7, i * 0.19 - 0.3);
+  }
+  playGameOver() {
+    this.setMix('result');
+    this.cue('impact', 0.33, 0.78);
+    this.cue('ping', 0.14, 0.396, 0.05, 0.75);
+  }
 
   /** Load audio settings from localStorage. */
   private loadSettings(): AudioSettings {
@@ -465,10 +271,7 @@ export class AudioManager {
           const obj = parsed as Record<string, unknown>;
           return {
             muted: typeof obj['muted'] === 'boolean' ? obj['muted'] : false,
-            musicEnabled:
-              typeof obj['musicEnabled'] === 'boolean'
-                ? obj['musicEnabled']
-                : true,
+            musicEnabled: typeof obj['musicEnabled'] === 'boolean' ? obj['musicEnabled'] : true,
             birdSkin: isBirdSkin(obj['birdSkin']) ? obj['birdSkin'] : DEFAULT_BIRD_SKIN,
           };
         }

@@ -12,7 +12,7 @@ A polished, festive Flappy Bird game built as a single-page application with HTM
 - **Bee Skin** — Switch between the default bird and a bee variant directly from the start screen; the selection persists between sessions
 - **Premium Storybook Art** — Hand-authored SVG birds, rewards, pipes, and world layers composited in Canvas for a richer top-app-store look
 - **Unified Scene Chrome** — Shared glass panels, premium buttons, richer overlays, and stronger typography across menus, HUD, pause, game over, and level complete flows
-- **Procedural Audio** — All sound effects and background music synthesized via Web Audio API
+- **Adaptive audio** — The original 64-second track *Afterglow* changes in level and tone through takeoff, slow motion, pause and results. Swift and Ember have distinct wing sounds.
 - **Responsive** — Scales to the browser's visible area while maintaining aspect ratio
 - **Touch Support** — Tap to flap on mobile devices
 - **High Scores** — Persisted locally via localStorage
@@ -27,7 +27,8 @@ A polished, festive Flappy Bird game built as a single-page application with HTM
 | Start a run | `Space` / `Enter` / Click → 3-2-1 countdown | Tap → 3-2-1 countdown |
 | Change skin on start screen | `S` / Click skin switch | Tap skin switch |
 | Flap during gameplay | `Space` | Tap |
-| Pause | `Escape` / `P` | — |
+| Pause | `Escape` / `P` | Tap pause |
+| Music or master sound | Click the note or speaker on the title screen, or use the pause menu | Tap the same controls |
 
 ## 🎁 Infinite Rewards
 
@@ -83,7 +84,7 @@ src/
 ├── entities/        # Bird, pipes, background, particles, rewards
 ├── scenes/          # Menu, gameplay, game over, level complete, pause
 ├── modes/           # Difficulty configs for story (20 levels) and infinite
-├── audio/           # Web Audio API procedural sound manager
+├── audio/           # Web Audio mixer and local music and effect clips
 ├── storage/         # localStorage high-score persistence
 ├── ui/              # In-game HUD (score, timer, power-ups)
 └── utils/           # Constants, colors, math helpers, types
@@ -102,7 +103,7 @@ Additional project documentation lives in `docs/`:
 - **Vite** — Lightning-fast dev server and build
 - **Tailwind CSS v4** — UI overlay styling
 - **HTML5 Canvas + SVG Art Pipeline** — 60fps canvas rendering with preloaded shipped art
-- **Web Audio API** — Procedural sound synthesis
+- **Web Audio API** — Sample playback, filtering and gain automation
 
 ## 📄 License
 

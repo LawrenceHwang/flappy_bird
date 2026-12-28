@@ -254,10 +254,7 @@ export class GameScene implements Scene {
         this.handleFlap();
         break;
       case 'pause':
-        if (this.state === 'playing') {
-          this.paused = true;
-          this.pauseSelectedIndex = 0;
-        }
+        this.autoPause();
         break;
       case 'confirm':
         if (this.state === 'ready') {
@@ -285,10 +282,14 @@ export class GameScene implements Scene {
 
     if (this.state === 'countdown') {
       if (!this.hasStartedOnce) this.bird.idle(dt);
+      const count = Math.ceil(this.countdownRemaining);
       this.countdownRemaining -= dt;
+      if (this.countdownRemaining > 0 && Math.ceil(this.countdownRemaining) < count)
+        AudioManager.getInstance().playCount();
       if (this.countdownRemaining <= 0) {
         this.countdownRemaining = 0;
         this.state = 'playing';
+        AudioManager.getInstance().launch(this.hasReward('slowmo'));
         if (!this.hasStartedOnce) {
           this.hasStartedOnce = true;
           if (AUTO_FLAP_ON_START) this.flapBird();
@@ -309,6 +310,7 @@ export class GameScene implements Scene {
       const settled = this.bird.isGrounded && this.deathTimer >= DEATH_MIN_DURATION;
       if (settled || this.deathTimer >= DEATH_MAX_DURATION) {
         this.state = 'dead';
+        AudioManager.getInstance().setMix('result');
         this.deadTime = 0;
       }
       return;
@@ -394,7 +396,7 @@ export class GameScene implements Scene {
       const collected = this.rewardManager.checkCollision(this.bird.getHitbox(this.scaleFactor));
       if (collected) {
         this.activateReward(collected);
-        AudioManager.getInstance().playReward();
+        AudioManager.getInstance().playReward(collected);
         this.particles.emit(
           this.bird.centerX,
           this.bird.centerY,
@@ -514,26 +516,45 @@ export class GameScene implements Scene {
     }
 
     if (action === 'confirm' || action === 'flap') {
-      if (this.pauseSelectedIndex === 0) {
-        this.resume();
-      } else if (this.pauseSelectedIndex === 1) {
-        this.finishRun();
-      } else {
-        AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
-      }
+      this.activatePauseButton(this.pauseSelectedIndex);
     }
   }
+  private pauseButtonAt(x: number, y: number): number {
+    const { resume, quit, sound, music } = getPauseButtons();
+    return [resume, quit, sound, music].findIndex((r) => pointInRect(x, y, r));
+  }
 
+  private activatePauseButton(index: number) {
+    const audio = AudioManager.getInstance();
+    switch (index) {
+      case 0:
+        this.resume();
+        break;
+      case 1:
+        this.finishRun();
+        break;
+      case 2:
+        audio.muted = !audio.muted;
+        break;
+      case 3:
+        audio.musicEnabled = !audio.musicEnabled;
+        break;
+    }
+  }
   private resume(): void {
     this.paused = false;
-    this.state = 'countdown';
-    this.countdownRemaining = RESUME_COUNTDOWN_DURATION;
+    this.beginCountdown(RESUME_COUNTDOWN_DURATION);
   }
 
   private startCountdown(): void {
     if (this.state !== 'ready') return;
+    this.beginCountdown(START_COUNTDOWN_DURATION);
+  }
+  private beginCountdown(duration: number) {
     this.state = 'countdown';
-    this.countdownRemaining = START_COUNTDOWN_DURATION;
+    this.countdownRemaining = duration;
+    AudioManager.getInstance().setMix('countdown');
+    AudioManager.getInstance().playCount();
   }
 
   /* ================================================================ */
@@ -592,7 +613,7 @@ export class GameScene implements Scene {
         speedMax: 5,
       },
     );
-    AudioManager.getInstance().playReward();
+    AudioManager.getInstance().breakShield();
     this.vibrate(20);
   }
 
@@ -619,6 +640,8 @@ export class GameScene implements Scene {
   private autoPause(): void {
     if (this.state === 'playing' && !this.paused) {
       this.paused = true;
+      AudioManager.getInstance().setMix('paused');
+      AudioManager.getInstance().playClick();
       this.pauseSelectedIndex = 0;
     }
   }
@@ -664,6 +687,7 @@ export class GameScene implements Scene {
           if (reward.type === 'multiplier') {
             this.scoreMultiplier = 1;
           }
+          if (reward.type === 'slowmo') AudioManager.getInstance().setMix('flight');
           this.activeRewards.splice(i, 1);
         }
       }
@@ -802,10 +826,8 @@ export class GameScene implements Scene {
 
       // Update pause menu hover
       if (this.paused) {
-        const btns = getPauseButtons();
-        if (pointInRect(pos.x, pos.y, btns.resume)) this.pauseSelectedIndex = 0;
-        else if (pointInRect(pos.x, pos.y, btns.quit)) this.pauseSelectedIndex = 1;
-        else if (pointInRect(pos.x, pos.y, btns.sound)) this.pauseSelectedIndex = 2;
+        const index = this.pauseButtonAt(pos.x, pos.y);
+        if (index >= 0) this.pauseSelectedIndex = index;
       }
     };
 
@@ -823,14 +845,7 @@ export class GameScene implements Scene {
       }
 
       if (this.paused) {
-        const btns = getPauseButtons();
-        if (pointInRect(pos.x, pos.y, btns.resume)) {
-          this.resume();
-        } else if (pointInRect(pos.x, pos.y, btns.quit)) {
-          this.finishRun();
-        } else if (pointInRect(pos.x, pos.y, btns.sound)) {
-          AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
-        }
+        this.activatePauseButton(this.pauseButtonAt(pos.x, pos.y));
         return;
       }
 
@@ -854,11 +869,7 @@ export class GameScene implements Scene {
       }
 
       if (this.paused) {
-        const btns = getPauseButtons();
-        if (pointInRect(pos.x, pos.y, btns.resume)) this.resume();
-        else if (pointInRect(pos.x, pos.y, btns.quit)) this.finishRun();
-        else if (pointInRect(pos.x, pos.y, btns.sound))
-          AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
+        this.activatePauseButton(this.pauseButtonAt(pos.x, pos.y));
         return;
       }
 
@@ -872,13 +883,13 @@ export class GameScene implements Scene {
         case 'ArrowUp':
         case 'ArrowLeft':
           e.preventDefault();
-          this.pauseSelectedIndex = (this.pauseSelectedIndex + 2) % 3;
+          this.pauseSelectedIndex = (this.pauseSelectedIndex + 3) % 4;
           break;
         case 'ArrowDown':
         case 'ArrowRight':
         case 'Tab':
           e.preventDefault();
-          this.pauseSelectedIndex = (this.pauseSelectedIndex + 1) % 3;
+          this.pauseSelectedIndex = (this.pauseSelectedIndex + 1) % 4;
           break;
       }
     };

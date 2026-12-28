@@ -29,7 +29,6 @@ export class Game {
   private currentMode: GameMode = 'story';
   private currentDifficulty: Difficulty = 'medium';
   private currentStoryLevel = 1;
-  private audioInitialized = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -61,32 +60,28 @@ export class Game {
   destroy(): void {
     this.loop.destroy();
     this.input.destroy();
+    for (const event of ['pointerdown', 'keydown', 'touchend'])
+      window.removeEventListener(event, this.audio.init, true);
+    document.removeEventListener('visibilitychange', this.audio.visibility);
+    this.audio.destroy();
     window.removeEventListener('resize', this.resizeHandler);
   }
 
   // ── Input wiring ──────────────────────────────────────────────
 
   private setupInput(): void {
+    for (const event of ['pointerdown', 'keydown', 'touchend'])
+      window.addEventListener(event, this.audio.init, true);
+    document.addEventListener('visibilitychange', this.audio.visibility);
     this.input.onFlap(() => {
-      this.ensureAudio();
       this.scenes.handleInput('flap');
     });
     this.input.onPause(() => {
-      this.ensureAudio();
       this.scenes.handleInput('pause');
     });
     this.input.onConfirm(() => {
-      this.ensureAudio();
       this.scenes.handleInput('confirm');
     });
-  }
-
-  /** Initialize audio on first user interaction (browser policy). */
-  private ensureAudio(): void {
-    if (!this.audioInitialized) {
-      this.audioInitialized = true;
-      this.audio.init();
-    }
   }
 
   // ── Canvas resize ─────────────────────────────────────────────
@@ -124,6 +119,8 @@ export class Game {
   // ── Scene navigation ─────────────────────────────────────────
 
   private showMenu(): void {
+    this.audio.setMix('menu');
+    this.audio.playClick();
     const menu = new MenuScene(
       () => this.startStoryMode(),
       () => this.showDifficultySelect(),
@@ -132,6 +129,7 @@ export class Game {
   }
 
   private showDifficultySelect(): void {
+    this.audio.playClick();
     const select = new DifficultySelectScene(
       (difficulty) => this.startInfiniteMode(difficulty),
       () => this.showMenu(),
@@ -156,8 +154,8 @@ export class Game {
       this.audio.birdSkin,
     );
     this.scenes.switchTo(scene, 'fade');
-    // Await audio init before starting music so autoplay policy is respected
-    void this.audio.init().then(() => this.audio.startMusic());
+    this.audio.setMix('ready');
+    this.audio.playClick();
   }
 
   private startInfiniteMode(difficulty: Difficulty): void {
@@ -173,12 +171,11 @@ export class Game {
       this.audio.birdSkin,
     );
     this.scenes.switchTo(scene, 'fade');
-    // Await audio init before starting music so autoplay policy is respected
-    void this.audio.init().then(() => this.audio.startMusic());
+    this.audio.setMix('ready');
+    this.audio.playClick();
   }
 
   private handleGameOver(score: number): void {
-    this.audio.stopMusic();
     this.audio.playGameOver();
 
     const isHighScore = ScoreManager.saveScore(
