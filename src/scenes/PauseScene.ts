@@ -1,5 +1,5 @@
 import { AudioManager } from '../audio/AudioManager';
-import { drawButton, drawGlassPanel, drawSceneTitle } from '../graphics/ui-kit';
+import { drawButton, drawPanel, drawSceneTitle } from '../graphics/ui-kit';
 import { GAME_HEIGHT, GAME_WIDTH } from '../utils/constants';
 
 interface ButtonRect {
@@ -41,12 +41,10 @@ export function renderPauseOverlay(
   const buttons = getPauseButtons();
   const soundEnabled = !AudioManager.getInstance().muted;
 
-  ctx.fillStyle = 'rgba(5, 8, 20, 0.66)';
+  ctx.fillStyle = 'rgba(27, 73, 110, 0.42)';
   ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
-  drawGlassPanel(ctx, PAUSE_PANEL, {
-    accent: soundEnabled ? 'rgba(106, 208, 255, 0.14)' : 'rgba(199, 208, 224, 0.1)',
-  });
+  drawPanel(ctx, PAUSE_PANEL);
   drawSceneTitle(ctx, {
     x: GAME_WIDTH / 2,
     y: PAUSE_PANEL.y + 48,
@@ -56,24 +54,20 @@ export function renderPauseOverlay(
 
   drawButton(ctx, buttons.resume, {
     label: 'Resume',
-    tone: 'emerald',
     hovered: pointInRect(mousePos.x, mousePos.y, buttons.resume),
     selected: selectedIndex === 0,
   });
 
   drawButton(ctx, buttons.quit, {
-    label: 'Quit to Menu',
-    tone: 'slate',
+    label: 'End Flight',
     hovered: pointInRect(mousePos.x, mousePos.y, buttons.quit),
     selected: selectedIndex === 1,
   });
 
   drawButton(ctx, buttons.sound, {
     label: soundEnabled ? 'Sound On' : 'Sound Off',
-    tone: soundEnabled ? 'cyan' : 'slate',
     hovered: pointInRect(mousePos.x, mousePos.y, buttons.sound),
     selected: selectedIndex === 2,
     compact: true,
-    radius: 16,
   });
 }

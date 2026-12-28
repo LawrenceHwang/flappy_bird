@@ -55,13 +55,7 @@ export class ParticleEmitter {
    * @param colors - Pool of colours to pick from randomly.
    * @param config - Optional speed / life / radius overrides.
    */
-  emit(
-    x: number,
-    y: number,
-    count: number,
-    colors: readonly string[],
-    config?: EmitConfig,
-  ): void {
+  emit(x: number, y: number, count: number, colors: readonly string[], config?: EmitConfig): void {
     const speedMin = config?.speedMin ?? 1;
     const speedMax = config?.speedMax ?? 4;
     const lifeMin = config?.lifeMin ?? 0.3;
@@ -121,7 +115,7 @@ export class ParticleEmitter {
     }
   }
 
-  /** Render all live particles as filled circles. */
+  /** Render all live particles as tumbling confetti. */
   render(ctx: CanvasRenderingContext2D): void {
     for (const p of this.particles) {
       if (p.life <= 0 || p.radius <= 0) continue;
@@ -139,7 +133,16 @@ export class ParticleEmitter {
       ctx.globalAlpha = p.alpha;
       ctx.fillStyle = p.color;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      const spin = p.life * 9 + p.vx;
+      ctx.ellipse(
+        p.x,
+        p.y,
+        p.radius * 1.25,
+        p.radius * (0.18 + 0.7 * Math.abs(Math.cos(spin))),
+        spin,
+        0,
+        Math.PI * 2,
+      );
       ctx.fill();
     }
     ctx.globalAlpha = 1.0;

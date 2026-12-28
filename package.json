@@ -13,12 +13,17 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@types/three": "^0.188.0",
     "typescript": "~7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@fontsource/anton": "^6.0.1",
+    "@fontsource/ibm-plex-mono": "^6.0.1",
+    "@fontsource/space-grotesk": "^6.0.1",
     "@tailwindcss/vite": "^4.3.5",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "three": "^0.188.0"
   }
 }

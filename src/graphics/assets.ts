@@ -1,119 +1,44 @@
-import birdBeeDownUrl from '../assets/art/birds/bird-bee-down.svg';
-import birdBeeMidUrl from '../assets/art/birds/bird-bee-mid.svg';
-import birdBeeUpUrl from '../assets/art/birds/bird-bee-up.svg';
-import birdClassicDownUrl from '../assets/art/birds/bird-classic-down.svg';
-import birdClassicMidUrl from '../assets/art/birds/bird-classic-mid.svg';
-import birdClassicUpUrl from '../assets/art/birds/bird-classic-up.svg';
-import rewardMultiplierUrl from '../assets/art/rewards/reward-multiplier.svg';
-import rewardShieldUrl from '../assets/art/rewards/reward-shield.svg';
-import rewardShrinkUrl from '../assets/art/rewards/reward-shrink.svg';
-import rewardSlowmoUrl from '../assets/art/rewards/reward-slowmo.svg';
-import pipeBodyUrl from '../assets/art/world/pipe-body.svg';
-import pipeCapUrl from '../assets/art/world/pipe-cap.svg';
-import worldFarUrl from '../assets/art/world/world-far-cliffs.svg';
-import worldFrontUrl from '../assets/art/world/world-front-garden.svg';
-import worldGroundUrl from '../assets/art/world/world-ground-tile.svg';
-import worldMidUrl from '../assets/art/world/world-mid-forest.svg';
-import type { BirdSkin, RewardType } from '../utils/types';
-
-const ASSET_URLS = {
-  birdClassicUp: birdClassicUpUrl,
-  birdClassicMid: birdClassicMidUrl,
-  birdClassicDown: birdClassicDownUrl,
-  birdBeeUp: birdBeeUpUrl,
-  birdBeeMid: birdBeeMidUrl,
-  birdBeeDown: birdBeeDownUrl,
-  pipeBody: pipeBodyUrl,
-  pipeCap: pipeCapUrl,
-  rewardMultiplier: rewardMultiplierUrl,
-  rewardShield: rewardShieldUrl,
-  rewardSlowmo: rewardSlowmoUrl,
-  rewardShrink: rewardShrinkUrl,
-  worldFar: worldFarUrl,
-  worldMid: worldMidUrl,
-  worldFront: worldFrontUrl,
-  worldGround: worldGroundUrl,
-} as const;
-
-export type AssetKey = keyof typeof ASSET_URLS;
-
-const BIRD_FRAME_KEYS = {
-  default: {
-    up: 'birdClassicUp',
-    mid: 'birdClassicMid',
-    down: 'birdClassicDown',
-  },
-  bee: {
-    up: 'birdBeeUp',
-    mid: 'birdBeeMid',
-    down: 'birdBeeDown',
-  },
-} as const satisfies Record<BirdSkin, Record<'up' | 'mid' | 'down', AssetKey>>;
-
-const REWARD_KEYS = {
-  multiplier: 'rewardMultiplier',
-  shield: 'rewardShield',
-  slowmo: 'rewardSlowmo',
-  shrink: 'rewardShrink',
-} as const satisfies Record<RewardType, AssetKey>;
-
-export class ArtAssets {
-  private readonly images = new Map<AssetKey, HTMLImageElement>();
-  private preloadPromise: Promise<void> | null = null;
-
-  preload(): Promise<void> {
-    if (!this.preloadPromise) {
-      const entries = Object.entries(ASSET_URLS) as Array<[AssetKey, string]>;
-      const attempt = Promise.all(entries.map(([key, url]) => this.loadImage(key, url))).then(
-        () => undefined,
-      );
-      this.preloadPromise = attempt;
-      attempt.catch(() => {
-        if (this.preloadPromise === attempt) {
-          this.preloadPromise = null;
-        }
-      });
-    }
-
-    return this.preloadPromise;
+import type { RewardType } from '../utils/types';
+const icons = new Map<RewardType, HTMLCanvasElement>();
+export function rewardIcon(type: RewardType) {
+  const cached = icons.get(type);
+  if (cached) return cached;
+  const el = document.createElement('canvas');
+  el.width = el.height = 120;
+  const c = el.getContext('2d')!;
+  c.scale(3, 3);
+  c.translate(20, 20);
+  const colors = {
+    multiplier: ['#ffde52', '#f07910'],
+    slowmo: ['#ca9eff', '#8047e8'],
+    shield: ['#6fe0ff', '#1773e1'],
+    shrink: ['#67edaf', '#04a497'],
+  };
+  const [a, b] = colors[type],
+    g = c.createLinearGradient(0, -16, 0, 16);
+  g.addColorStop(0, a);
+  g.addColorStop(1, b);
+  c.fillStyle = '#16152b';
+  c.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const t = ((i + 0.5) * Math.PI) / 3;
+    c.lineTo(Math.cos(t) * 18, Math.sin(t) * 18);
   }
-
-  get(key: AssetKey): HTMLImageElement {
-    const image = this.images.get(key);
-    if (!image) {
-      throw new Error(`Art asset "${key}" was requested before preload completed`);
-    }
-    return image;
+  c.closePath();
+  c.fill();
+  c.strokeStyle = g;
+  c.lineWidth = 2;
+  c.lineJoin = c.lineCap = 'round';
+  c.stroke();
+  c.fillStyle = c.strokeStyle = a;
+  if (type === 'multiplier') {
+    c.font = '700 16px "Space Grotesk"';
+    c.textAlign = 'center';
+    c.fillText('×2', 0, 5);
   }
-
-  getBirdFrame(skin: BirdSkin, wingAngle: number): HTMLImageElement {
-    const frame =
-      wingAngle < -0.18 ? BIRD_FRAME_KEYS[skin].up
-      : wingAngle > 0.18 ? BIRD_FRAME_KEYS[skin].down
-      : BIRD_FRAME_KEYS[skin].mid;
-    return this.get(frame);
-  }
-
-  getRewardIcon(type: RewardType): HTMLImageElement {
-    return this.get(REWARD_KEYS[type]);
-  }
-
-  private loadImage(key: AssetKey, url: string): Promise<void> {
-    if (this.images.has(key)) {
-      return Promise.resolve();
-    }
-
-    return new Promise((resolve, reject) => {
-      const image = new Image();
-      image.decoding = 'async';
-      image.onload = () => {
-        this.images.set(key, image);
-        resolve();
-      };
-      image.onerror = () => reject(new Error(`Failed to load art asset: ${key}`));
-      image.src = url;
-    });
-  }
+  if (type === 'shield') c.fill(new Path2D('M0 -11L9 -7Q10 6 0 11 Q-10 6 -9 -7Z'));
+  if (type === 'slowmo') c.stroke(new Path2D('M9 0A9 9 0 1 1 -9 0A9 9 0 1 1 9 0 M0 -5V0L4 2'));
+  if (type === 'shrink') c.stroke(new Path2D('M-11 0H-2L-6 -5M-2 0L-6 5M11 0H2L6 -5M2 0L6 5'));
+  icons.set(type, el);
+  return el;
 }
-
-export const artAssets = new ArtAssets();

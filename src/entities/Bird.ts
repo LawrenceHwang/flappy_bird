@@ -1,4 +1,4 @@
-import { artAssets } from '../graphics/assets';
+import { studio } from '../graphics/flight-models';
 import {
   approachExp,
   gravityForVelocity,
@@ -59,6 +59,10 @@ export class Bird {
   public opacity: number = 1;
 
   private wingTime = 0;
+  // Render-only damped bank. Keep the collider on the flight plane.
+  private bank = 0;
+  private bankSpeed = 0;
+  private age = 0;
   private squashTimer = 0;
   private squashKind: 'stretch' | 'flat' = 'stretch';
   private hoverTime = 0;
@@ -122,6 +126,7 @@ export class Bird {
   flap(): void {
     if (!this.isAlive) return;
     this.velocity = FLAP_VELOCITY;
+    this.bankSpeed = -5.5;
     this.wingTime = 0;
     this.wingAngle = -0.6;
     this.squashKind = 'stretch';
@@ -129,46 +134,40 @@ export class Bird {
   }
 
   render(ctx: CanvasRenderingContext2D, scaleFactor: number = 1.0): void {
-    const asset = artAssets.getBirdFrame(this.skin, this.wingAngle);
-    const drawWidth = this.width * 1.54;
-    const drawHeight = this.height * 1.54;
-
     const k = (this.squashTimer / FLAP_SQUASH_DURATION) ** 2;
     const sx = this.squashKind === 'stretch' ? 1 - 0.12 * k : 1 + 0.16 * k;
     const sy = this.squashKind === 'stretch' ? 1 + 0.16 * k : 1 - 0.14 * k;
 
     ctx.save();
     ctx.globalAlpha = this.opacity;
+    const ground = GAME_HEIGHT - GROUND_HEIGHT;
+    const height = clamp((ground - this.centerY) / 165, 0, 1);
+    if (height < 1) {
+      ctx.save();
+      ctx.translate(this.centerX, ground + 3);
+      ctx.scale(scaleFactor * (1 + height), 0.24 * scaleFactor);
+      const shade = ctx.createRadialGradient(0, 0, 0, 0, 0, 22);
+      shade.addColorStop(0, '#00001fcc');
+      shade.addColorStop(1, '#00001f00');
+      ctx.globalAlpha *= 1 - height;
+      ctx.fillStyle = shade;
+      ctx.fillRect(-22, -22, 44, 44);
+      ctx.restore();
+    }
     ctx.translate(this.centerX, this.centerY);
-    ctx.rotate(this.rotation);
     ctx.scale(scaleFactor * sx, scaleFactor * sy);
-
-    ctx.fillStyle = 'rgba(20, 13, 14, 0.18)';
-    ctx.beginPath();
-    ctx.ellipse(0, this.height * 0.78, this.width * 0.42, this.height * 0.16, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.save();
-    ctx.shadowColor =
-      this.skin === 'bee'
-        ? 'rgba(255, 204, 102, 0.34)'
-        : 'rgba(255, 154, 72, 0.36)';
-    ctx.shadowBlur = 16;
-    ctx.drawImage(asset, -drawWidth / 2, -drawHeight / 2 - 2, drawWidth, drawHeight);
-    ctx.restore();
-
-    const shine = ctx.createRadialGradient(-4, -10, 0, -4, -10, this.width * 0.75);
-    shine.addColorStop(0, 'rgba(255,255,255,0.16)');
-    shine.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = shine;
-    ctx.beginPath();
-    ctx.ellipse(-2, -8, this.width * 0.5, this.height * 0.35, -0.22, 0, Math.PI * 2);
-    ctx.fill();
-
+    studio().bird(
+      ctx,
+      this.skin,
+      91,
+      this.age,
+      this.wingAngle,
+      0.06 + this.rotation * 0.12 + this.bank,
+      -this.rotation,
+      !this.isAlive,
+    );
     ctx.restore();
   }
-
-  /** Ellipse collider used for pipe and ground collision. */
   getCollider(scaleFactor: number = 1.0): BirdCollider {
     const s = Math.max(0.45, scaleFactor);
     return {
@@ -208,6 +207,7 @@ export class Bird {
     this.wingAngle = 0;
     this.wingTime = 0;
     this.squashTimer = 0;
+    this.age = this.bank = this.bankSpeed = 0;
     this.hoverTime = 0;
   }
 
@@ -250,6 +250,9 @@ export class Bird {
   }
 
   private tickSquash(dt: number): void {
+    this.age += dt;
+    this.bankSpeed += (-195 * this.bank - 15 * this.bankSpeed) * dt;
+    this.bank += this.bankSpeed * dt;
     this.squashTimer = Math.max(0, this.squashTimer - dt);
   }
 }

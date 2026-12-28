@@ -1,15 +1,12 @@
+import { studio } from '../graphics/flight-models';
+import { AudioManager } from '../audio/AudioManager';
 import type { Scene, InputAction } from '../utils/types';
 import { COLORS } from '../utils/colors';
 import { GAME_WIDTH, GAME_HEIGHT } from '../utils/constants';
 import { clamp, easeOutCubic } from '../utils/math';
 import { ParticleEmitter } from '../entities/Particles';
-import { GRAPHICS_THEME } from '../graphics/theme';
-import {
-  drawButton,
-  drawGlassPanel,
-  drawSceneTitle,
-  roundedRectPath,
-} from '../graphics/ui-kit';
+import { Background } from '../entities/Background';
+import { drawButton, drawPanel, drawSceneTitle, label } from '../graphics/ui-kit';
 
 interface ButtonRect {
   x: number;
@@ -62,12 +59,7 @@ export class LevelCompleteScene implements Scene {
   private onKeyDown: ((e: KeyboardEvent) => void) | null = null;
   private onTouchStart: ((e: TouchEvent) => void) | null = null;
 
-  constructor(
-    level: number,
-    score: number,
-    onNextLevel: () => void,
-    onMenu: () => void,
-  ) {
+  constructor(level: number, score: number, onNextLevel: () => void, onMenu: () => void) {
     this.level = level;
     this.score = score;
     this.onNextLevel = onNextLevel;
@@ -149,10 +141,13 @@ export class LevelCompleteScene implements Scene {
   }
 
   exit(): void {
-    if (this.canvas && this.onMouseMove) this.canvas.removeEventListener('mousemove', this.onMouseMove);
-    if (this.canvas && this.onMouseClick) this.canvas.removeEventListener('click', this.onMouseClick);
+    if (this.canvas && this.onMouseMove)
+      this.canvas.removeEventListener('mousemove', this.onMouseMove);
+    if (this.canvas && this.onMouseClick)
+      this.canvas.removeEventListener('click', this.onMouseClick);
     if (this.onKeyDown) document.removeEventListener('keydown', this.onKeyDown);
-    if (this.canvas && this.onTouchStart) this.canvas.removeEventListener('touchstart', this.onTouchStart);
+    if (this.canvas && this.onTouchStart)
+      this.canvas.removeEventListener('touchstart', this.onTouchStart);
 
     this.onMouseMove = null;
     this.onMouseClick = null;
@@ -168,6 +163,7 @@ export class LevelCompleteScene implements Scene {
 
   update(dt: number): void {
     this.elapsed += dt;
+    this.meadow.update(dt, 0);
 
     if (!this.scoreAnimDone) {
       const t = clamp(this.elapsed / 1.0, 0, 1);
@@ -190,12 +186,9 @@ export class LevelCompleteScene implements Scene {
   render(ctx: CanvasRenderingContext2D): void {
     const panel = { x: GAME_WIDTH / 2 - 228, y: GAME_HEIGHT / 2 - 162, w: 456, h: 324 };
 
-    ctx.fillStyle = 'rgba(6, 9, 22, 0.7)';
-    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    this.meadow.render(ctx, undefined, undefined, true);
 
-    drawGlassPanel(ctx, panel, {
-      accent: this.isVictory ? 'rgba(245, 206, 117, 0.18)' : 'rgba(74, 223, 186, 0.14)',
-    });
+    drawPanel(ctx, panel);
 
     drawSceneTitle(ctx, {
       x: GAME_WIDTH / 2,
@@ -204,20 +197,28 @@ export class LevelCompleteScene implements Scene {
       width: this.isVictory ? 250 : 340,
     });
 
+    ctx.save();
+    ctx.translate(333, 201 + Math.sin(this.elapsed * 3) * 3);
+    studio().bird(
+      ctx,
+      AudioManager.getInstance().birdSkin,
+      156,
+      this.elapsed,
+      0.45 * Math.cos(this.elapsed * 6),
+      -0.16,
+      0.1,
+    );
+    ctx.restore();
     this.renderScoreCard(ctx, panel.y + 112);
-    this.renderInfoChip(ctx, panel.y + 228);
+    this.renderInfoChip(ctx, panel.y + 214);
 
     drawButton(ctx, this.primaryButton, {
       label: this.isVictory ? 'Play Again' : 'Next Level',
-      leadingIcon: this.isVictory ? '★' : '➜',
-      tone: this.isVictory ? 'gold' : 'emerald',
       hovered: pointInRect(this.mouseX, this.mouseY, this.primaryButton),
       selected: this.selectedIndex === 0,
     });
     drawButton(ctx, this.menuButton, {
       label: 'Back to Menu',
-      leadingIcon: '⌂',
-      tone: 'slate',
       hovered: pointInRect(this.mouseX, this.mouseY, this.menuButton),
       selected: this.selectedIndex === 1,
     });
@@ -225,60 +226,17 @@ export class LevelCompleteScene implements Scene {
     this.particles?.render(ctx);
   }
 
+  private readonly meadow = new Background();
   private renderScoreCard(ctx: CanvasRenderingContext2D, topY: number): void {
-    const x = GAME_WIDTH / 2 - 96;
-    const y = topY;
-    const w = 192;
-    const h = 96;
-
-    ctx.save();
-    roundedRectPath(ctx, x, y, w, h, 22);
-    const fill = ctx.createLinearGradient(x, y, x, y + h);
-    fill.addColorStop(0, GRAPHICS_THEME.surface.chipTop);
-    fill.addColorStop(1, GRAPHICS_THEME.surface.chipBottom);
-    ctx.fillStyle = fill;
-    ctx.fill();
-    ctx.strokeStyle = GRAPHICS_THEME.hud.badgeStroke;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.fillStyle = GRAPHICS_THEME.text.muted;
-    ctx.font = GRAPHICS_THEME.fonts.label;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText('SCORE', GAME_WIDTH / 2, y + 14);
-
-    const grad = ctx.createLinearGradient(x + 16, y + 30, x + w - 16, y + h);
-    grad.addColorStop(0, '#fffef4');
-    grad.addColorStop(0.4, '#fff0cb');
-    grad.addColorStop(1, '#ffe39f');
-    ctx.fillStyle = grad;
-    ctx.font = '700 44px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${this.displayScore}`, GAME_WIDTH / 2, y + 58);
-    ctx.restore();
+    label(ctx, 'SCORE', 459, topY, 14);
+    label(ctx, String(this.displayScore), 459, topY + 52, 62, '#ffad4c');
   }
-
   private renderInfoChip(ctx: CanvasRenderingContext2D, y: number): void {
-    const text = this.isVictory ? `Story Complete • ${MAX_LEVEL}/${MAX_LEVEL}` : `Story • Level ${this.level} of ${MAX_LEVEL}`;
+    const text = this.isVictory
+      ? `Story Complete • ${MAX_LEVEL}/${MAX_LEVEL}`
+      : `Story • Level ${this.level} of ${MAX_LEVEL}`;
 
-    ctx.save();
-    ctx.font = '600 12px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
-    const width = Math.max(206, Math.min(320, ctx.measureText(text).width + 34));
-    const rect = { x: GAME_WIDTH / 2 - width / 2, y, w: width, h: 30 };
-
-    roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, 15);
-    ctx.fillStyle = this.isVictory ? 'rgba(245, 206, 117, 0.16)' : 'rgba(74, 223, 186, 0.12)';
-    ctx.fill();
-    ctx.strokeStyle = this.isVictory ? 'rgba(245, 206, 117, 0.28)' : 'rgba(255, 255, 255, 0.12)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = GRAPHICS_THEME.text.secondary;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, GAME_WIDTH / 2, rect.y + rect.h / 2);
-    ctx.restore();
+    label(ctx, text, 400, y, 15);
   }
 
   private activatePrimary(): void {

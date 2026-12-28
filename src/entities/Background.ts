@@ -1,294 +1,320 @@
-import { artAssets } from '../graphics/assets';
-import { GAME_HEIGHT, GAME_WIDTH, GROUND_HEIGHT } from '../utils/constants';
-
-interface Wisp {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  speed: number;
-  alpha: number;
+type C = CanvasRenderingContext2D;
+const tau = Math.PI * 2;
+function wash(c: C, y: number, h: number, ...colors: string[]) {
+  const g = c.createLinearGradient(0, y, 0, y + h);
+  colors.forEach((color, i) => g.addColorStop(i / (colors.length - 1), color));
+  return g;
 }
-
-interface Sparkle {
-  x: number;
-  y: number;
-  size: number;
-  phase: number;
-  speed: number;
-  vx: number;
+function line(c: C, x: number, y: number, u: number, v: number, color: string, w = 1) {
+  c.beginPath();
+  c.moveTo(x, y);
+  c.lineTo(u, v);
+  c.strokeStyle = color;
+  c.lineWidth = w;
+  c.stroke();
 }
-
-interface Mote {
-  x: number;
-  y: number;
-  size: number;
-  vy: number;
-  alpha: number;
-  color: string;
+function glow(c: C, x: number, y: number, r: number, color: string) {
+  const g = c.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, color);
+  g.addColorStop(1, color.slice(0, 7) + '00');
+  c.fillStyle = g;
+  c.fillRect(x - r, y - r, 2 * r, 2 * r);
 }
-
-const FAR_LAYER_WIDTH = 640;
-const FAR_LAYER_HEIGHT = 220;
-const MID_LAYER_WIDTH = 640;
-const MID_LAYER_HEIGHT = 220;
-const FRONT_LAYER_WIDTH = 512;
-const FRONT_LAYER_HEIGHT = 140;
-const GROUND_TILE_WIDTH = 256;
-const GROUND_TILE_HEIGHT = 64;
-
-export class Background {
-  private wisps: Wisp[] = [];
-  private sparkles: Sparkle[] = [];
-  private motes: Mote[] = [];
-
-  private farOffset = 0;
-  private midOffset = 0;
-  private frontOffset = 0;
-  private groundOffset = 0;
-  private time = 0;
-
-  constructor() {
-    this.initWisps();
-    this.initSparkles();
-    this.initMotes();
-  }
-
-  update(dt: number, scrollSpeed: number): void {
-    const shift = scrollSpeed * dt * 60;
-    this.farOffset += shift * 0.14;
-    this.midOffset += shift * 0.28;
-    this.frontOffset += shift * 0.5;
-    this.groundOffset += shift;
-    this.time += dt;
-
-    for (const sparkle of this.sparkles) {
-      sparkle.x += sparkle.vx * dt * 60;
-      if (sparkle.x < -10) sparkle.x += GAME_WIDTH + 20;
-      if (sparkle.x > GAME_WIDTH + 10) sparkle.x -= GAME_WIDTH + 20;
+function paint(draw: (c: C) => void) {
+  const el = document.createElement('canvas');
+  el.width = 1600;
+  el.height = 900;
+  const c = el.getContext('2d')!;
+  c.scale(2, 2);
+  draw(c);
+  return el;
+}
+// Deterministic so each piece of the shoreline keeps its identity across runs.
+function harbor() {
+  let seed = 37;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  function cloud(c: C, x: number, y: number, w: number, h: number, color: string, edge: string) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(-0.074);
+    for (let i = 0; i < 130; i++) {
+      const a = rand() * 2 - 1,
+        b = (1 - a * a) * (0.3 + rand() * 0.7),
+        r = w * (0.02 + rand() * 0.27);
+      const cy = -b * h * (0.38 + 0.45 * Math.sin(a * 6) + 0.22 * Math.sin(a * 17));
+      c.fillStyle = i < 22 ? edge : color;
+      c.beginPath();
+      c.ellipse(w * a, cy + (i < 22 ? h * 0.24 : 0), r, 0.4 + rand() * h * 0.24, 0, 0, tau);
+      c.fill();
     }
-
-    for (const mote of this.motes) {
-      mote.y += mote.vy * dt * 60;
-      if (mote.y < -8) {
-        mote.y = GAME_HEIGHT - GROUND_HEIGHT - 8;
-        mote.x = Math.random() * GAME_WIDTH;
+    c.restore();
+  }
+  const sky = paint((c) => {
+    c.fillStyle = wash(c, 0, 315, '#171942', '#553879', '#bd5686', '#ff8267', '#ffca77');
+    c.fillRect(0, 0, 800, 450);
+    glow(c, 553, 209, 289, '#ff853ba8');
+    for (let i = 0; i < 390; i++) {
+      const x = rand() * 800,
+        y = rand() * 164,
+        r = rand() ** 4 + 0.15;
+      c.fillStyle = '#fff6ed99';
+      c.fillRect(x, y, r, r);
+      if (i % 35 === 0) {
+        glow(c, x, y, 5, '#fff6e97f');
+        line(c, x - 2, y, x + 2, y, '#fffedfaa', 0.5);
+        line(c, x, y - 2, x, y + 2, '#fffedfaa', 0.5);
       }
     }
-  }
-
-  render(
-    ctx: CanvasRenderingContext2D,
-    skyTopColor: string,
-    skyBottomColor: string,
-  ): void {
-    const groundY = GAME_HEIGHT - GROUND_HEIGHT;
-
-    this.renderSky(ctx, skyTopColor, skyBottomColor);
-    this.renderLayer(
-      ctx,
-      artAssets.get('worldFar'),
-      this.farOffset,
-      groundY - 176,
-      FAR_LAYER_WIDTH,
-      FAR_LAYER_HEIGHT,
-      0.88,
-    );
-    this.renderWisps(ctx);
-    this.renderSparkles(ctx);
-    this.renderLayer(
-      ctx,
-      artAssets.get('worldMid'),
-      this.midOffset,
-      groundY - 158,
-      MID_LAYER_WIDTH,
-      MID_LAYER_HEIGHT,
-      0.9,
-    );
-    this.renderMotes(ctx);
-    this.renderLayer(
-      ctx,
-      artAssets.get('worldFront'),
-      this.frontOffset,
-      groundY - 78,
-      FRONT_LAYER_WIDTH,
-      FRONT_LAYER_HEIGHT,
-      0.96,
-    );
-    this.renderGround(ctx);
-  }
-
-  reset(): void {
-    this.farOffset = 0;
-    this.midOffset = 0;
-    this.frontOffset = 0;
-    this.groundOffset = 0;
-    this.time = 0;
-  }
-
-  private renderSky(
-    ctx: CanvasRenderingContext2D,
-    top: string,
-    bottom: string,
-  ): void {
-    const sky = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
-    sky.addColorStop(0, top);
-    sky.addColorStop(0.55, bottom);
-    sky.addColorStop(1, '#f4b384');
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-    const warmGlow = ctx.createRadialGradient(210, 118, 0, 210, 118, 190);
-    warmGlow.addColorStop(0, 'rgba(255, 214, 140, 0.18)');
-    warmGlow.addColorStop(1, 'rgba(255, 214, 140, 0)');
-    ctx.fillStyle = warmGlow;
-    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-    const coolGlow = ctx.createRadialGradient(592, 92, 0, 592, 92, 220);
-    coolGlow.addColorStop(0, 'rgba(150, 190, 255, 0.14)');
-    coolGlow.addColorStop(1, 'rgba(150, 190, 255, 0)');
-    ctx.fillStyle = coolGlow;
-    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-    const vignette = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
-    vignette.addColorStop(0, 'rgba(10, 18, 42, 0.16)');
-    vignette.addColorStop(0.32, 'rgba(10, 18, 42, 0)');
-    vignette.addColorStop(1, 'rgba(73, 39, 48, 0.18)');
-    ctx.fillStyle = vignette;
-    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-  }
-
-  private renderLayer(
-    ctx: CanvasRenderingContext2D,
-    image: HTMLImageElement,
-    offset: number,
-    y: number,
-    tileWidth: number,
-    tileHeight: number,
-    alpha: number,
-  ): void {
-    const normalized = ((offset % tileWidth) + tileWidth) % tileWidth;
-    const startX = -normalized - tileWidth;
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    for (let x = startX; x < GAME_WIDTH + tileWidth; x += tileWidth) {
-      ctx.drawImage(image, x, y, tileWidth, tileHeight);
+    cloud(c, 680, 34, 166, 17, '#32245488', '#cc589777');
+    cloud(c, 175, 62, 272, 24, '#30245bab', '#b8529488');
+    cloud(c, 813, 103, 160, 21, '#784078', '#ff8f7988');
+    cloud(c, 107, 145, 261, 37, '#59316c', '#ea628d');
+    cloud(c, 352, 126, 96, 6, '#a34780aa', '#ff9887');
+    cloud(c, 736, 173, 106, 9, '#eb6875', '#ffc278');
+    for (let i = 0; i < 45; i++) {
+      const x = rand() * 820,
+        y = rand() * 135 + 108;
+      line(c, x, y, x + rand() * 80, y - 2, '#ffb18b55', 0.25 + rand());
     }
-    ctx.restore();
-  }
-
-  private renderGround(ctx: CanvasRenderingContext2D): void {
-    const groundY = GAME_HEIGHT - GROUND_HEIGHT - 4;
-    const image = artAssets.get('worldGround');
-    const normalized = ((this.groundOffset % GROUND_TILE_WIDTH) + GROUND_TILE_WIDTH) % GROUND_TILE_WIDTH;
-    const startX = -normalized - GROUND_TILE_WIDTH;
-
-    for (let x = startX; x < GAME_WIDTH + GROUND_TILE_WIDTH; x += GROUND_TILE_WIDTH) {
-      ctx.drawImage(image, x, groundY, GROUND_TILE_WIDTH, GROUND_TILE_HEIGHT);
+    glow(c, 552, 209, 168, '#ffb950eb');
+    glow(c, 552, 209, 105, '#ffcc63cc');
+    c.fillStyle = wash(c, 116, 181, '#fffde1', '#fff0ad', '#ffb553');
+    c.beginPath();
+    c.arc(552, 209, 91, 0, tau);
+    c.fill();
+    for (let i = 0; i < 10; i++) {
+      const x = rand() * 200 + 430,
+        y = 246 + rand() * 40;
+      line(c, x, y, x + rand() * 100, y - 0.9, '#ff9c6688', rand() * 1.6);
     }
-
-    ctx.fillStyle = 'rgba(255,255,255,0.16)';
-    ctx.fillRect(0, groundY + 2, GAME_WIDTH, 2);
-  }
-
-  private renderWisps(ctx: CanvasRenderingContext2D): void {
-    for (const wisp of this.wisps) {
-      const x = ((wisp.x - this.farOffset * wisp.speed) % (GAME_WIDTH + 240) + GAME_WIDTH + 240) % (GAME_WIDTH + 240) - 120;
-      ctx.save();
-      ctx.globalAlpha = wisp.alpha;
-      const glow = ctx.createRadialGradient(
-        x,
-        wisp.y,
-        0,
-        x,
-        wisp.y,
-        Math.max(wisp.width, wisp.height),
-      );
-      glow.addColorStop(0, 'rgba(255,255,255,0.55)');
-      glow.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.ellipse(x, wisp.y, wisp.width, wisp.height, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+    cloud(c, 780, 230, 167, 13, '#fd9262', '#ffc679');
+    cloud(c, 227, 225, 240, 17, '#d15779', '#fd9072');
+  });
+  const water = paint((c) => {
+    for (let i = 0; i < 4; i++) {
+      c.fillStyle = ['#df7272', '#b85572', '#814071', '#583561'][i];
+      c.beginPath();
+      c.moveTo(0, 330);
+      let noise = 0;
+      for (let x = 0; x <= 800; x++) {
+        noise = noise * 0.94 + (rand() - 0.5) * 3;
+        const y =
+          252 +
+          13 * i +
+          Math.sin(x * 0.028 + 2 * i) * 9 +
+          Math.sin(x * 0.078 + i) * 3 +
+          noise +
+          28 * Math.cos((x - 532) * 0.012) -
+          Math.max(0, x - 670) * 0.31;
+        c.lineTo(x, y);
+      }
+      c.lineTo(800, 330);
+      c.fill();
     }
-  }
-
-  private renderSparkles(ctx: CanvasRenderingContext2D): void {
-    for (const sparkle of this.sparkles) {
-      const alpha = 0.18 + (Math.sin(this.time * sparkle.speed + sparkle.phase) * 0.5 + 0.5) * 0.48;
-      ctx.save();
-      ctx.translate(sparkle.x, sparkle.y);
-      ctx.rotate(this.time * sparkle.speed * 0.2);
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = '#fff1be';
-      ctx.beginPath();
-      for (let i = 0; i < 4; i++) {
-        const angle = (i * Math.PI) / 2;
-        const inner = angle + Math.PI / 4;
-        const outerR = sparkle.size;
-        const innerR = sparkle.size * 0.35;
-        if (i === 0) {
-          ctx.moveTo(Math.cos(angle) * outerR, Math.sin(angle) * outerR);
-        } else {
-          ctx.lineTo(Math.cos(angle) * outerR, Math.sin(angle) * outerR);
+    c.fillStyle = wash(c, 305, 118, '#e47173', '#804477', '#282450', '#161739');
+    c.fillRect(0, 305, 800, 145);
+    glow(c, 551, 307, 85, '#ff9455cc');
+    for (let i = 0; i < 3700; i++) {
+      const x = rand() * 800,
+        y = 306 + rand() * 130;
+      c.fillStyle =
+        Math.abs(x - 550) < rand() * (18 + (y - 302) * 0.57)
+          ? '#ffda86bb'
+          : i % 2
+            ? '#ff9c7955'
+            : '#47316566';
+      c.fillRect(x, y, rand() * (y - 290) * 0.25, 0.35 + rand() * 0.9);
+    }
+  });
+  function blocks(
+    c: C,
+    x: number,
+    end: number,
+    base: number,
+    h: number,
+    w: number,
+    ink: string,
+    lit: string,
+  ) {
+    for (; x < end;) {
+      const width = w * (0.4 + rand()),
+        height = h * (0.15 + rand() ** 2),
+        y = base - height;
+      c.fillStyle = ink;
+      c.fillRect(x, y, width, height + 1);
+      c.fillRect(x + width * 0.28, y - width * 0.2, width * 0.5, width * 0.22);
+      if (rand() < 0.38)
+        line(
+          c,
+          x + width * 0.6,
+          y,
+          x + width * 0.6,
+          y - height * 0.34,
+          ink,
+          Math.min(1, width * 0.12),
+        );
+      c.fillStyle = lit;
+      c.fillRect(x, y, width * 0.15, height);
+      for (let u = x + 1; u < x + width - 1; u += 3) {
+        for (let v = y + 2; v < base; v += 4) {
+          if (rand() < 0.48) continue;
+          c.fillStyle = rand() > 0.5 ? '#ffbd78cc' : '#f5849099';
+          c.fillRect(u, v, 1.4, 1);
         }
-        ctx.lineTo(Math.cos(inner) * innerR, Math.sin(inner) * innerR);
       }
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      x += width + 0.2;
     }
   }
-
-  private renderMotes(ctx: CanvasRenderingContext2D): void {
-    for (const mote of this.motes) {
-      const pulse = 0.22 + (Math.sin(this.time * 1.4 + mote.x * 0.015) * 0.5 + 0.5) * mote.alpha;
-      ctx.save();
-      ctx.globalAlpha = pulse;
-      const glow = ctx.createRadialGradient(mote.x, mote.y, 0, mote.x, mote.y, mote.size * 4);
-      glow.addColorStop(0, mote.color);
-      glow.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(mote.x, mote.y, mote.size * 4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+  const city = paint((c) => {
+    blocks(c, 0, 800, 305, 15, 5, '#763960', '#e97a76');
+    blocks(c, 0, 470, 317, 38, 11, '#472857', '#a7476a');
+    blocks(c, 660, 820, 320, 43, 11, '#502b5c', '#cb5574');
+    // A radio tower, its lattice and beacon.
+    const tower = '#4b254c';
+    for (const s of [-1, 1]) {
+      line(c, 710, 197, 710 + s * 13, 292, tower, 2);
+      for (let i = 0; i < 10; i++)
+        line(c, 710 + s * i, 203 + i * 9, 710 - s * (i + 1), 212 + i * 9, tower, 0.8);
     }
+    c.fillStyle = tower;
+    c.fillRect(703, 235, 14, 5);
+    c.fillRect(707, 213, 6, 4);
+    line(c, 710, 178, 710, 210, tower, 1.2);
+    glow(c, 710, 178, 5, '#ff5e4fee');
+    c.fillStyle = 'white';
+    c.fillRect(709.4, 177, 1.2, 1.5);
+    c.fillStyle = '#43254b';
+    c.fillRect(364, 299, 405, 3);
+    for (const x of [455, 625]) {
+      c.fillRect(x - 2, 266, 4, 49);
+      for (const s of [-1, 1]) {
+        for (let i = 0; i <= 85; i += 0.75) {
+          const y = 268 + 29 * (1 - (1 - i / 85) ** 2);
+          c.fillRect(x + s * i, y, 1, 1);
+          if (i % 6 === 0) line(c, x + s * i, y, x + s * i, 299, '#572e56', 0.5);
+        }
+      }
+      glow(c, x, 266, 4, '#ffca77');
+      c.fillStyle = '#fff';
+      c.fillRect(x - 1, 265, 2, 1);
+    }
+    for (let i = 0; i < 58; i++) {
+      c.fillStyle = '#ffc17e';
+      c.fillRect(370 + i * 6, 298, 1.3, 0.8);
+    }
+    blocks(c, 0, 397, 355, 65, 17, '#282048', '#843e68');
+    blocks(c, 709, 825, 349, 56, 16, '#2d204d', '#aa4769');
+    blocks(c, 0, 354, 425, 86, 24, '#161633', '#402855');
+    blocks(c, 370, 460, 416, 50, 18, '#1e1839', '#482c56');
+    blocks(c, 656, 820, 412, 72, 21, '#191733', '#482545');
+  });
+  const roof = paint((c) => {
+    const ink = '#0d0d24';
+    c.fillStyle = ink;
+    c.fillRect(0, 400, 800, 50);
+    for (let x = 0; x <= 800; x += 24) c.fillRect(x, 380, 1.5, 21);
+    c.fillRect(0, 379, 800, 2);
+    c.fillRect(0, 389, 800, 1);
+    c.fillRect(0, 372, 292, 40);
+    c.fillRect(700, 359, 112, 52);
+    for (const [x, y] of [
+      [36, 208],
+      [758, 258],
+      [318, 330],
+    ]) {
+      c.fillRect(x, y, 4, 410 - y);
+      for (let k = 0; k < 2; k++) {
+        c.fillRect(x - 15, y + 6 + k * 14, 34, 2);
+        for (let i = -1; i <= 1; i++) c.fillRect(x + i * 13, y + 2 + k * 14, 2, 4);
+      }
+      c.fillRect(x - 5, y + 31, 7, 17);
+      for (let i = 0; i < 4; i++) {
+        c.beginPath();
+        c.moveTo(x + 15, y + 6 + i * 5);
+        c.quadraticCurveTo(x + 110, y + 64 + i * 9, x + 282, y + 10 + i * 12);
+        c.strokeStyle = ink;
+        c.lineWidth = 0.75;
+        c.stroke();
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      c.beginPath();
+      c.moveTo(755, 264 + i * 5);
+      c.quadraticCurveTo(548, 451 + i * 7, 318, 346 + i * 4);
+      c.lineWidth = 0.65;
+      c.stroke();
+    }
+  });
+  const grain = paint((c) => {
+    const pixels = c.createImageData(1600, 900);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      const v = rand() > 0.5 ? 255 : 0;
+      pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = v;
+      pixels.data[i + 3] = rand() * 16;
+    }
+    c.putImageData(pixels, 0, 0);
+  });
+  return { sky, water, city, roof, grain };
+}
+let art: ReturnType<typeof harbor>;
+export class Background {
+  private distance = 0;
+  private t = 0;
+  update(dt: number, speed: number) {
+    this.t += dt;
+    this.distance += dt * speed * 60;
   }
-
-  private initWisps(): void {
-    this.wisps = Array.from({ length: 6 }, (_, index) => ({
-      x: index * 150 + Math.random() * 40,
-      y: 42 + Math.random() * 86,
-      width: 36 + Math.random() * 18,
-      height: 16 + Math.random() * 8,
-      speed: 0.18 + Math.random() * 0.12,
-      alpha: 0.08 + Math.random() * 0.07,
-    }));
-  }
-
-  private initSparkles(): void {
-    this.sparkles = Array.from({ length: 16 }, () => ({
-      x: Math.random() * GAME_WIDTH,
-      y: 18 + Math.random() * (GAME_HEIGHT - GROUND_HEIGHT - 120),
-      size: 2 + Math.random() * 3.2,
-      phase: Math.random() * Math.PI * 2,
-      speed: 0.8 + Math.random() * 1.2,
-      vx: (Math.random() - 0.5) * 0.3,
-    }));
-  }
-
-  private initMotes(): void {
-    const colors = ['rgba(123, 220, 194, 0.52)', 'rgba(255, 228, 158, 0.46)', 'rgba(191, 200, 255, 0.42)'];
-    this.motes = Array.from({ length: 20 }, () => ({
-      x: Math.random() * GAME_WIDTH,
-      y: Math.random() * (GAME_HEIGHT - GROUND_HEIGHT),
-      size: 1 + Math.random() * 1.4,
-      vy: -(0.1 + Math.random() * 0.28),
-      alpha: 0.12 + Math.random() * 0.22,
-      color: colors[Math.floor(Math.random() * colors.length)],
-    }));
+  render(c: C, top?: string, bottom?: string, menu = false) {
+    art ??= harbor();
+    const tile = (img: HTMLCanvasElement, k: number) => {
+      const offset = menu ? 0 : (this.distance * k) % 1600;
+      const first = Math.floor(offset / 800);
+      for (let i = first; i <= first + 1; i++) {
+        c.save();
+        c.translate(i * 800 - offset + (i % 2) * 800, 0);
+        if (i % 2) c.scale(-1, 1);
+        c.drawImage(img, -0.4, 0, 800.8, 450);
+        c.restore();
+      }
+    };
+    c.save();
+    c.drawImage(art.sky, 0, 0, 800, 450);
+    c.drawImage(art.water, 0, 0, 800, 450);
+    for (let i = 1; i < 55; i++) {
+      c.fillStyle = 'rgba(255,240,173,' + (0.4 + 0.39 * Math.sin(i + this.t * 3)) + ')';
+      c.fillRect(550 + Math.sin(i * 3) * i, 305 + i * 1.35, 2 + i * 0.17, 0.9);
+    }
+    tile(art.city, 0.124);
+    if (!menu) {
+      c.globalAlpha = 0.28;
+      c.fillStyle = wash(c, 0, 390, top ?? '#151136', bottom ?? '#fa765f');
+      c.fillRect(0, 0, 800, 400);
+      c.globalAlpha = 1;
+      c.fillStyle = '#0f1028';
+      c.fillRect(0, 400, 800, 50);
+      c.fillStyle = '#ff9864';
+      c.fillRect(0, 400, 800, 2);
+      for (let x = -this.distance % 34; x < 800; x += 34)
+        line(c, x, 406, x - 15, 420, '#34314c', 6);
+    } else {
+      c.drawImage(art.roof, 0, 0, 800, 450);
+      const shade = c.createLinearGradient(0, 0, 470, 60);
+      shade.addColorStop(0, '#0b0b26e0');
+      shade.addColorStop(0.55, '#15102799');
+      shade.addColorStop(1, '#280f2800');
+      c.fillStyle = shade;
+      c.fillRect(0, 0, 800, 450);
+    }
+    c.fillStyle = wash(c, 335, 115, '#0e0c2500', '#0d0c25dd');
+    c.fillRect(0, 335, 800, 115);
+    c.drawImage(art.grain, 0, 0, 800, 450);
+    for (let i = 0; i < 32; i++) {
+      const x = (i * 197 + this.t * 9) % 800,
+        y = 362 - (i % 7) * 23 + Math.sin(this.t + i) * 8;
+      glow(c, x, y, 3, '#ff854799');
+      c.fillStyle = '#ffd993bb';
+      c.fillRect(x, y, 1.4, 1);
+    }
+    c.restore();
   }
 }

@@ -1,1082 +1,235 @@
 import { AudioManager } from '../audio/AudioManager';
 import { Background } from '../entities/Background';
-import { Bird } from '../entities/Bird';
-import { drawGlassPanel, drawIconToggle, roundedRectPath } from '../graphics/ui-kit';
+import { studio } from '../graphics/flight-models';
 import { ScoreManager } from '../storage/ScoreManager';
-import { COLORS } from '../utils/colors';
-import {
-  BIRD_HEIGHT,
-  BIRD_WIDTH,
-  GAME_HEIGHT,
-  GAME_WIDTH,
-  GROUND_HEIGHT,
-} from '../utils/constants';
-import type { BirdSkin, InputAction, Scene } from '../utils/types';
+import type { InputAction, Scene } from '../utils/types';
+type C = CanvasRenderingContext2D;
 
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                            */
-/* ------------------------------------------------------------------ */
-
-interface ButtonRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+const buttons = [
+  [133, 316, 150, 43],
+  [297, 316, 150, 43],
+  [482, 361, 30, 30],
+  [622, 361, 30, 30],
+  [703, 36, 32, 32],
+  [746, 36, 32, 32],
+];
+function icon(c: C, path: string, color = 'white', width = 1.8) {
+  c.lineJoin = c.lineCap = 'round';
+  c.lineWidth = width;
+  c.strokeStyle = color;
+  c.stroke(new Path2D(path));
 }
-
-interface MenuLayout {
-  titleY: number;
-  birdCenter: { x: number; y: number };
-  bird: { x: number; y: number };
-  skinButton: ButtonRect;
-  actionPanel: ButtonRect;
-  buttons: readonly ButtonRect[];
-  footerChip: ButtonRect;
-  soundButton: ButtonRect;
+function title(c: C) {
+  c.save();
+  c.translate(77, 90);
+  c.transform(1, 0, -0.16, 1, 0, 0);
+  c.textAlign = 'left';
+  c.textBaseline = 'top';
+  c.font = '400 100px Anton';
+  c.fillStyle = '#fff5df';
+  c.fillText('FLAPPY', 0, 0);
+  const g = c.createLinearGradient(0, 91, 0, 176);
+  g.addColorStop(0, '#ffcd66');
+  g.addColorStop(1, '#ff6639');
+  c.fillStyle = g;
+  c.fillText('BIRD', 0, 93);
+  const x = c.measureText('BIRD').width + 12;
+  c.translate(x, 109);
+  c.fill(new Path2D('M0 0 H93 L71 15 H0 Z M0 21 H62 L40 36 H0Z M0 42 H33 L11 57 H0Z'));
+  c.restore();
 }
-
-type SoilDecorationKind = 'pebble' | 'crystal' | 'coin' | 'mushroom' | 'flower';
-
-interface SoilDecoration {
-  kind: SoilDecorationKind;
-  x: number;
-  baseY: number;
-  scale: number;
-  phase: number;
-  tilt: number;
+function mode(c: C, i: number, active: boolean) {
+  const [x, y, w, h] = buttons[i];
+  c.save();
+  c.translate(x, y);
+  c.beginPath();
+  c.roundRect(-w / 2, -h / 2, w, h, 4);
+  c.fillStyle = active ? '#ffab49' : '#121129dc';
+  c.fill();
+  c.strokeStyle = active ? '#ffcd7c' : '#ffdcca80';
+  c.lineWidth = 1;
+  c.stroke();
+  const color = active ? '#1b1426' : '#fff3e8';
+  c.fillStyle = color;
+  c.font = '700 14px "Space Grotesk"';
+  c.fillText(i ? 'Infinite Mode' : 'Story Mode', 12, 0);
+  c.translate(-50, 0);
+  if (i) icon(c, 'M0 0 C-13 -18 -13 18 0 0 C13 -18 13 18 0 0', color, 2);
+  else c.fill(new Path2D('M-5 -7 L6 0 L-5 7 Z'));
+  c.restore();
 }
-
-function pointInRect(px: number, py: number, r: ButtonRect): boolean {
-  return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
-}
-
-function toCanvasCoords(
-  canvas: HTMLCanvasElement,
-  clientX: number,
-  clientY: number,
-): { x: number; y: number } {
-  const rect = canvas.getBoundingClientRect();
-  return {
-    x: (clientX - rect.left) * (GAME_WIDTH / rect.width),
-    y: (clientY - rect.top) * (GAME_HEIGHT / rect.height),
-  };
-}
-
-const AVAILABLE_SKINS: readonly BirdSkin[] = ['default', 'bee'];
-
-/** Bird rendered at this scale on the menu for prominence. */
-const MENU_BIRD_SCALE = 1.95;
-
-function createMenuLayout(): MenuLayout {
-  /* Centered composition: bird on left, action panel on right */
-  const panelW = 348;
-  const panelH = 304;
-  const birdAreaW = 160;
-  const gap = 28;
-  const totalW = birdAreaW + gap + panelW;
-  const startX = Math.round((GAME_WIDTH - totalW) / 2);
-
-  /* Vertical centering: content zone between header and ground */
-  const contentTop = 96;
-  const contentBottom = GAME_HEIGHT - GROUND_HEIGHT - 8; // 392
-  const contentCenterY = Math.round((contentTop + contentBottom) / 2); // 240
-
-  const birdCenter = {
-    x: Math.round(startX + birdAreaW / 2),
-    y: contentCenterY - 8, // slightly above center for visual weight
-  };
-  const actionPanel = {
-    x: startX + birdAreaW + gap,
-    y: Math.round(contentCenterY - panelH / 2) + 4,
-    w: panelW,
-    h: panelH,
-  };
-  const buttonInset = 18;
-  const buttonWidth = actionPanel.w - buttonInset * 2;
-  const buttonHeight = 54;
-  const buttonGap = 12;
-  const buttonTop = actionPanel.y + 84;
-  const footerChip = {
-    x: actionPanel.x + buttonInset,
-    y: actionPanel.y + panelH - 56,
-    w: buttonWidth,
-    h: 40,
-  };
-  const skinButtonY = birdCenter.y + 72;
-
-  return {
-    titleY: 50,
-    birdCenter,
-    bird: {
-      x: Math.round(birdCenter.x - BIRD_WIDTH / 2),
-      y: Math.round(birdCenter.y - BIRD_HEIGHT / 2),
-    },
-    skinButton: {
-      x: Math.round(birdCenter.x - 82),
-      y: skinButtonY,
-      w: 164,
-      h: 48,
-    },
-    actionPanel,
-    buttons: [
-      { x: actionPanel.x + buttonInset, y: buttonTop, w: buttonWidth, h: buttonHeight },
-      {
-        x: actionPanel.x + buttonInset,
-        y: buttonTop + buttonHeight + buttonGap,
-        w: buttonWidth,
-        h: buttonHeight,
-      },
-    ],
-    footerChip,
-    soundButton: { x: 720, y: 20, w: 46, h: 46 },
-  };
-}
-
-const MENU_LAYOUT = createMenuLayout();
-
-/* ------------------------------------------------------------------ */
-/*  MenuScene                                                          */
-/* ------------------------------------------------------------------ */
-
-/**
- * Main menu rendered entirely on Canvas.
- *
- * Displays an animated bird, clean mode choices, a footer summary,
- * and a sound toggle.
- */
 export class MenuScene implements Scene {
-  private readonly onStartStory: () => void;
-  private readonly onStartInfinite: () => void;
-
-  private selectedIndex = 0;
-  private elapsed = 0;
-  private birdBobOffset = 0;
-
-  private bird: Bird | null = null;
-  private background: Background | null = null;
-  private soilDecorations: SoilDecoration[] = [];
-
-  private readonly buttons: ButtonRect[];
-  private readonly soundButton: ButtonRect;
-  private readonly skinButton: ButtonRect;
-
-  // Mouse state
-  private mouseX = -1;
-  private mouseY = -1;
-  private canvas: HTMLCanvasElement | null = null;
-
-  // Bound listeners for cleanup
-  private onMouseMove: ((e: MouseEvent) => void) | null = null;
-  private onMouseClick: ((e: MouseEvent) => void) | null = null;
-  private onKeyDown: ((e: KeyboardEvent) => void) | null = null;
-  private onTouchStart: ((e: TouchEvent) => void) | null = null;
-
-  constructor(onStartStory: () => void, onStartInfinite: () => void) {
-    this.onStartStory = onStartStory;
-    this.onStartInfinite = onStartInfinite;
-
-    this.buttons = [...MENU_LAYOUT.buttons];
-
-    this.soundButton = { ...MENU_LAYOUT.soundButton };
-    this.skinButton = { ...MENU_LAYOUT.skinButton };
+  private background = new Background();
+  private t = 0;
+  private selected = 0;
+  private hover = -1;
+  private look = 0;
+  private targetLook = 0;
+  private turn = 0;
+  private audio = AudioManager.getInstance();
+  private canvas = document.querySelector<HTMLCanvasElement>('#game-canvas')!;
+  private best = Math.max(
+    ScoreManager.getHighScore('story'),
+    ScoreManager.getHighScore('infinite'),
+  );
+  private actions: (() => void)[];
+  constructor(story: () => void, infinite: () => void) {
+    this.actions = [
+      story,
+      infinite,
+      () => this.change(-1),
+      () => this.change(1),
+      () => {
+        this.audio.muted = !this.audio.muted;
+      },
+      () => {
+        if (!document.fullscreenEnabled) return;
+        const task = document.fullscreenElement
+          ? document.exitFullscreen()
+          : document.documentElement.requestFullscreen();
+        void task.catch(() => {});
+      },
+    ];
   }
-
-  /* -------- lifecycle -------- */
-
-  /** Set up entities and register input listeners. */
-  enter(): void {
-    this.elapsed = 0;
-    this.selectedIndex = 0;
-    this.mouseX = -1;
-    this.mouseY = -1;
-
-    this.bird = new Bird(AudioManager.getInstance().birdSkin);
-    this.bird.x = MENU_LAYOUT.bird.x;
-    this.bird.y = MENU_LAYOUT.bird.y;
-    this.background = new Background();
-    this.initSoilDecorations();
-
-    this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
-    if (!this.canvas) return;
-
-    this.onMouseMove = (e: MouseEvent) => {
-      if (!this.canvas) return;
-      const pos = toCanvasCoords(this.canvas, e.clientX, e.clientY);
-      this.mouseX = pos.x;
-      this.mouseY = pos.y;
-      for (let i = 0; i < this.buttons.length; i++) {
-        if (pointInRect(pos.x, pos.y, this.buttons[i])) {
-          this.selectedIndex = i;
-          break;
-        }
-      }
-    };
-
-    this.onMouseClick = (e: MouseEvent) => {
-      if (!this.canvas) return;
-      const pos = toCanvasCoords(this.canvas, e.clientX, e.clientY);
-      if (pointInRect(pos.x, pos.y, this.skinButton)) {
-        this.cycleSkin();
-        return;
-      }
-      for (let i = 0; i < this.buttons.length; i++) {
-        if (pointInRect(pos.x, pos.y, this.buttons[i])) {
-          this.selectButton(i);
-          return;
-        }
-      }
-      if (pointInRect(pos.x, pos.y, this.soundButton)) {
-        AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
-      }
-    };
-
-    this.onKeyDown = (e: KeyboardEvent) => {
-      switch (e.key) {
-        case 'ArrowUp':
-        case 'ArrowLeft':
-          e.preventDefault();
-          this.selectedIndex = (this.selectedIndex + this.buttons.length - 1) % this.buttons.length;
-          break;
-        case 'ArrowDown':
-        case 'ArrowRight':
-        case 'Tab':
-          e.preventDefault();
-          this.selectedIndex = (this.selectedIndex + 1) % this.buttons.length;
-          break;
-        case 'Enter':
-          e.preventDefault();
-          this.selectButton(this.selectedIndex);
-          break;
-        case 's':
-        case 'S':
-          e.preventDefault();
-          this.cycleSkin();
-          break;
-      }
-    };
-
-    this.onTouchStart = (e: TouchEvent) => {
+  private change(direction: number) {
+    this.audio.birdSkin = this.audio.birdSkin === 'bee' ? 'default' : 'bee';
+    this.turn = direction * Math.PI * 2;
+    this.audio.playClick();
+  }
+  private move = (e: PointerEvent) => {
+    const r = this.canvas.getBoundingClientRect(),
+      x = ((e.clientX - r.left) * 800) / r.width,
+      y = ((e.clientY - r.top) * 450) / r.height;
+    this.targetLook = (x - 400) / 1300;
+    this.hover = buttons.findIndex(
+      ([a, b, w, h]) => Math.abs(a - x) < w / 2 && Math.abs(b - y) < h / 2,
+    );
+    if (this.hover === 5 && !document.fullscreenEnabled) this.hover = -1;
+    if (this.hover < 0 && Math.hypot(x - 552, y - 196) < 76) this.hover = 3;
+    this.canvas.style.cursor = this.hover >= 0 ? 'pointer' : '';
+    if (this.hover >= 0 && this.hover < 2) this.selected = this.hover;
+  };
+  private press = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    this.move(e);
+    this.actions[this.hover]?.();
+  };
+  private touch = (e: TouchEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  private key = (e: KeyboardEvent) => {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.key)) {
       e.preventDefault();
-      e.stopPropagation();
-      if (!this.canvas || e.touches.length === 0) return;
-      const touch = e.touches[0];
-      const pos = toCanvasCoords(this.canvas, touch.clientX, touch.clientY);
-      if (pointInRect(pos.x, pos.y, this.skinButton)) {
-        this.cycleSkin();
-        return;
-      }
-      for (let i = 0; i < this.buttons.length; i++) {
-        if (pointInRect(pos.x, pos.y, this.buttons[i])) {
-          this.selectButton(i);
-          return;
-        }
-      }
-      if (pointInRect(pos.x, pos.y, this.soundButton)) {
-        AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
-      }
-    };
-
-    this.canvas.addEventListener('mousemove', this.onMouseMove);
-    this.canvas.addEventListener('click', this.onMouseClick);
-    document.addEventListener('keydown', this.onKeyDown);
-    this.canvas.addEventListener('touchstart', this.onTouchStart, { passive: false });
-  }
-
-  /** Remove all input listeners. */
-  exit(): void {
-    if (this.canvas && this.onMouseMove) this.canvas.removeEventListener('mousemove', this.onMouseMove);
-    if (this.canvas && this.onMouseClick) this.canvas.removeEventListener('click', this.onMouseClick);
-    if (this.onKeyDown) document.removeEventListener('keydown', this.onKeyDown);
-    if (this.canvas && this.onTouchStart) this.canvas.removeEventListener('touchstart', this.onTouchStart);
-
-    this.onMouseMove = null;
-    this.onMouseClick = null;
-    this.onKeyDown = null;
-    this.onTouchStart = null;
-  }
-
-  /** Respond to abstract input actions (space / tap). */
-  handleInput(action: InputAction): void {
-    if (action === 'flap' || action === 'confirm') {
-      this.selectButton(this.selectedIndex);
+      this.selected = 1 - this.selected;
     }
+    if (e.code === 'KeyS') this.change(1);
+  };
+  enter() {
+    this.canvas.addEventListener('pointermove', this.move);
+    this.canvas.addEventListener('pointerdown', this.press);
+    this.canvas.addEventListener('touchstart', this.touch, { passive: false });
+    document.addEventListener('keydown', this.key);
+  }
+  exit() {
+    this.canvas.style.cursor = '';
+    this.canvas.removeEventListener('pointermove', this.move);
+    this.canvas.removeEventListener('pointerdown', this.press);
+    this.canvas.removeEventListener('touchstart', this.touch);
+    document.removeEventListener('keydown', this.key);
+  }
+  handleInput(a: InputAction) {
+    if (a === 'flap' || a === 'confirm') this.actions[this.selected]();
+  }
+  update(dt: number) {
+    this.t += dt;
+    this.look += (this.targetLook - this.look) * (1 - Math.exp(-dt * 8));
+    this.turn *= Math.exp(-dt * 9);
+    this.background.update(dt, 0);
   }
 
-  /* -------- update / render -------- */
-
-  /** Animate the idle bird and background scroll. */
-  update(dt: number): void {
-    this.elapsed += dt;
-    this.birdBobOffset = Math.sin(this.elapsed * 2.5) * 12;
-    this.background?.update(dt, 0.5);
-  }
-
-  /** Draw the full menu frame. */
-  render(ctx: CanvasRenderingContext2D): void {
-    // Sky & background
-    this.background?.render(ctx, COLORS.sky.topDefault, COLORS.sky.bottomDefault);
-
-    this.renderAtmosphericLighting(ctx);
-
-    // Bird spotlight glow (behind bird)
-    this.renderBirdSpotlight(ctx);
-
-    // Frosted action panel (right column)
-    this.renderActionPanel(ctx);
-
-    // Constellation bridge removed for subtitle text clarity.
-
-    // Soil decorations in ground band
-    this.renderSoilDecorations(ctx);
-
-    // Title
-    this.renderTitle(ctx);
-
-    // Panel header
-    this.renderPanelHeader(ctx);
-
-    // Mode buttons
-    this.renderButtons(ctx);
-
-    // Animated bird (hero scale)
-    this.renderBird(ctx);
-
-    // Skin quick-switch
-    this.renderSkinButton(ctx);
-
-    // Footer summary
-    this.renderFooterSummary(ctx);
-
-    // Sound toggle
-    this.renderSoundToggle(ctx);
-  }
-
-  /* -------- private rendering helpers -------- */
-
-  private renderAtmosphericLighting(ctx: CanvasRenderingContext2D): void {
-    ctx.save();
-
-    const warm = ctx.createRadialGradient(
-      MENU_LAYOUT.birdCenter.x - 26,
-      MENU_LAYOUT.birdCenter.y - 10,
-      12,
-      MENU_LAYOUT.birdCenter.x - 26,
-      MENU_LAYOUT.birdCenter.y - 10,
-      190,
+  render(c: C) {
+    const t = this.t;
+    c.save();
+    this.background.render(c, undefined, undefined, true);
+    c.textBaseline = 'middle';
+    c.textAlign = 'center';
+    title(c);
+    mode(c, 0, this.selected === 0);
+    mode(c, 1, this.selected === 1);
+    c.save();
+    c.translate(570, 198 + 5 * Math.sin(t * 2.5));
+    studio().bird(
+      c,
+      this.audio.birdSkin,
+      328,
+      t,
+      0.18 + 0.43 * Math.cos(t * 3.8),
+      -0.16 + this.look * 0.36 + this.turn,
+      0.055 + 0.05 * Math.sin(t * 2.5),
     );
-    warm.addColorStop(0, 'rgba(255, 226, 170, 0.24)');
-    warm.addColorStop(0.42, 'rgba(255, 188, 115, 0.13)');
-    warm.addColorStop(1, 'rgba(255, 188, 115, 0)');
-    ctx.fillStyle = warm;
-    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-    const cool = ctx.createRadialGradient(
-      MENU_LAYOUT.actionPanel.x + MENU_LAYOUT.actionPanel.w * 0.28,
-      MENU_LAYOUT.actionPanel.y + 22,
-      0,
-      MENU_LAYOUT.actionPanel.x + MENU_LAYOUT.actionPanel.w * 0.28,
-      MENU_LAYOUT.actionPanel.y + 22,
-      240,
+    c.restore();
+    c.font = '500 10px "IBM Plex Mono"';
+    c.fillStyle = '#ffe6cc';
+    c.save();
+    c.translate(52, 36);
+    icon(
+      c,
+      'M-6 -7H6V-2 Q6 4 0 4 Q-6 4 -6 -2Z M-6 -5H-10 Q-10 1 -5 1 M6 -5H10 Q10 1 5 1 M0 4V8 M-4 8H4',
+      '#ffb254',
+      1.6,
     );
-    cool.addColorStop(0, 'rgba(196, 210, 255, 0.16)');
-    cool.addColorStop(0.55, 'rgba(146, 162, 243, 0.08)');
-    cool.addColorStop(1, 'rgba(146, 162, 243, 0)');
-    ctx.fillStyle = cool;
-    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-    const vignette = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
-    vignette.addColorStop(0, 'rgba(19, 24, 52, 0.14)');
-    vignette.addColorStop(0.28, 'rgba(19, 24, 52, 0)');
-    vignette.addColorStop(0.82, 'rgba(74, 54, 86, 0)');
-    vignette.addColorStop(1, 'rgba(74, 54, 86, 0.18)');
-    ctx.fillStyle = vignette;
-    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-    ctx.restore();
-  }
-
-  private renderTitle(ctx: CanvasRenderingContext2D): void {
-    const cx = GAME_WIDTH / 2;
-    const ty = MENU_LAYOUT.titleY;
-    const text = 'Flappy Bird';
-
-    ctx.save();
-
-    ctx.font = 'bold 50px Georgia, Cambria, "Times New Roman", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    // Shadow
-    ctx.fillStyle = 'rgba(37, 25, 18, 0.36)';
-    ctx.fillText(text, cx + 2, ty + 5);
-
-    // Stroke outline
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = 'rgba(102, 58, 36, 0.9)';
-    ctx.strokeText(text, cx, ty);
-
-    // Gradient fill
-    const grad = ctx.createLinearGradient(cx - 190, 28, cx + 190, 100);
-    grad.addColorStop(0, '#FFF7DE');
-    grad.addColorStop(0.38, '#F7D59F');
-    grad.addColorStop(0.76, '#E29E65');
-    grad.addColorStop(1, '#C56A47');
-    ctx.shadowColor = 'rgba(255, 202, 130, 0.24)';
-    ctx.shadowBlur = 18;
-    ctx.fillStyle = grad;
-    ctx.fillText(text, cx, ty);
-
-    // Specular highlight (top half clip)
-    ctx.shadowBlur = 0;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(cx - 206, ty - 30, 412, 24);
-    ctx.clip();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
-    ctx.fillText(text, cx, ty);
-    ctx.restore();
-
-    // Decorative hairline + diamond
-    ctx.strokeStyle = 'rgba(255, 231, 192, 0.34)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(cx - 74, ty + 25);
-    ctx.lineTo(cx + 74, ty + 25);
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(255, 244, 220, 0.68)';
-    ctx.beginPath();
-    ctx.arc(cx, ty + 25, 2.1, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-  }
-
-  private renderBird(ctx: CanvasRenderingContext2D): void {
-    const displayY = MENU_LAYOUT.bird.y + this.birdBobOffset;
-
-    if (this.bird) {
-      this.bird.skin = AudioManager.getInstance().birdSkin;
-      this.bird.x = MENU_LAYOUT.bird.x;
-      this.bird.y = displayY;
-      this.bird.render(ctx, MENU_BIRD_SCALE);
+    c.restore();
+    c.textAlign = 'left';
+    c.letterSpacing = '1.4px';
+    c.fillText('BEST', 71, 36);
+    c.font = '700 15px "Space Grotesk"';
+    c.fillStyle = '#fff6e6';
+    c.fillText(String(this.best).padStart(4, '0'), 110, 36);
+    c.textAlign = 'center';
+    c.font = '700 13px "Space Grotesk"';
+    c.fillStyle = '#0b0b20cf';
+    c.beginPath();
+    c.roundRect(505, 346, 94, 30, 4);
+    c.fill();
+    c.fillStyle = '#fff7e8';
+    c.fillText(this.audio.birdSkin === 'bee' ? 'EMBER' : 'SWIFT', 552, 361);
+    c.letterSpacing = '0px';
+    for (let i = 2; i < 6; i++) {
+      if (i === 5 && !document.fullscreenEnabled) continue;
+      const [x, y] = buttons[i];
+      c.save();
+      c.translate(x, y);
+      c.fillStyle = this.hover === i ? '#ff9349' : '#101027b3';
+      c.beginPath();
+      c.arc(0, 0, 15, 0, Math.PI * 2);
+      c.fill();
+      c.lineWidth = 0.8;
+      c.strokeStyle = '#ffeadc77';
+      c.stroke();
+      if (i < 4) {
+        if (i === 2) c.scale(-1, 1);
+        icon(c, 'M-2 -5L3 0L-2 5');
+      }
+      if (i === 4) {
+        c.scale(0.78, 0.78);
+        c.fillStyle = 'white';
+        c.fill(new Path2D('M-10 -3H-6L0 -9V9L-6 3H-10Z'));
+        icon(c, this.audio.muted ? 'M4 -4L10 4M4 4L10 -4' : 'M4 -4Q8 0 4 4 M7 -7Q15 0 7 7');
+      }
+      if (i === 5) icon(c, 'M-7 -2V-7H-2 M2 -7H7V-2 M7 2V7H2 M-2 7H-7V2');
+      c.restore();
+    }
+    c.font = '500 10px "IBM Plex Mono"';
+    c.textAlign = 'left';
+    c.fillStyle = '#e4ddee';
+    if (matchMedia('(pointer: coarse)').matches) {
+      c.fillText('Tap a mode to start', 50, 416);
     } else {
-      this.renderFallbackBird(ctx, MENU_LAYOUT.bird.x, displayY);
+      c.fillText('← →  Select mode', 50, 416);
+      c.fillText('SPACE  Start', 177, 416);
+      c.fillText('S  Switch bird', 282, 416);
     }
-  }
-
-  /** Warm spotlight glow rendered behind the bird. */
-  private renderBirdSpotlight(ctx: CanvasRenderingContext2D): void {
-    const bx = MENU_LAYOUT.birdCenter.x;
-    const by = MENU_LAYOUT.birdCenter.y + this.birdBobOffset;
-
-    ctx.save();
-
-    const outer = ctx.createRadialGradient(bx - 12, by - 10, 16, bx - 12, by - 10, 136);
-    outer.addColorStop(0, 'rgba(255, 217, 133, 0.26)');
-    outer.addColorStop(0.42, 'rgba(255, 186, 92, 0.12)');
-    outer.addColorStop(1, 'rgba(255, 186, 92, 0)');
-    ctx.fillStyle = outer;
-    ctx.fillRect(bx - 170, by - 170, 340, 340);
-
-    const inner = ctx.createRadialGradient(bx - 6, by - 18, 0, bx - 6, by - 18, 68);
-    inner.addColorStop(0, 'rgba(255, 251, 236, 0.34)');
-    inner.addColorStop(0.48, 'rgba(255, 224, 165, 0.14)');
-    inner.addColorStop(1, 'rgba(255, 224, 165, 0)');
-    ctx.fillStyle = inner;
-    ctx.fillRect(bx - 84, by - 88, 168, 168);
-
-    ctx.strokeStyle = 'rgba(255, 228, 190, 0.18)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.ellipse(bx - 2, by + 58, 56, 8, 0, 0, Math.PI);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(183, 203, 255, 0.16)';
-    ctx.beginPath();
-    ctx.arc(bx - 8, by - 6, 46, 4.2, 6.02);
-    ctx.stroke();
-
-    ctx.restore();
-  }
-
-  private renderSkinButton(ctx: CanvasRenderingContext2D): void {
-    const currentSkin = AudioManager.getInstance().birdSkin;
-    const hovered = pointInRect(this.mouseX, this.mouseY, this.skinButton);
-    const isBee = currentSkin === 'bee';
-    const skinLabel = isBee ? 'Honey Bee' : 'Classic';
-    const pillCx = this.skinButton.x + this.skinButton.w / 2;
-    const pillCy = this.skinButton.y + this.skinButton.h / 2;
-
-    ctx.save();
-
-    if (hovered) {
-      ctx.shadowColor = isBee ? 'rgba(247, 193, 80, 0.32)' : 'rgba(255, 188, 120, 0.32)';
-      ctx.shadowBlur = 14;
-    }
-
-    roundedRectPath(ctx, this.skinButton.x, this.skinButton.y, this.skinButton.w, this.skinButton.h, 18);
-    const fill = ctx.createLinearGradient(this.skinButton.x, this.skinButton.y, this.skinButton.x, this.skinButton.y + this.skinButton.h);
-    fill.addColorStop(0, 'rgba(37, 31, 62, 0.78)');
-    fill.addColorStop(1, 'rgba(22, 18, 41, 0.82)');
-    ctx.fillStyle = fill;
-    ctx.fill();
-    ctx.strokeStyle = isBee
-      ? `rgba(247, 200, 105, ${hovered ? 0.72 : 0.42})`
-      : `rgba(255, 214, 167, ${hovered ? 0.72 : 0.42})`;
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-
-    ctx.shadowBlur = 0;
-
-    const wingletRadius = 13;
-    const leftWingletX = this.skinButton.x + 20;
-    const rightWingletX = this.skinButton.x + this.skinButton.w - 20;
-    [leftWingletX, rightWingletX].forEach((x) => {
-      ctx.fillStyle = hovered ? 'rgba(255, 255, 255, 0.09)' : 'rgba(255, 255, 255, 0.05)';
-      ctx.beginPath();
-      ctx.arc(x, pillCy, wingletRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 235, 205, 0.14)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    });
-
-    ctx.strokeStyle = 'rgba(255, 248, 232, 0.72)';
-    ctx.lineWidth = 2;
-    this.drawChevron(ctx, leftWingletX + 1, pillCy, 'left');
-    this.drawChevron(ctx, rightWingletX - 1, pillCy, 'right');
-
-    ctx.fillStyle = COLORS.ui.text;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '600 9px "Trebuchet MS", "Segoe UI", sans-serif';
-    ctx.fillStyle = 'rgba(255, 236, 206, 0.56)';
-    ctx.fillText('SKIN', pillCx, this.skinButton.y + 14);
-
-    ctx.fillStyle = COLORS.ui.text;
-    ctx.font = 'bold 14px "Trebuchet MS", "Segoe UI", sans-serif';
-    ctx.fillText(skinLabel, pillCx, pillCy + 7);
-
-    ctx.restore();
-  }
-
-  private drawChevron(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    direction: 'left' | 'right',
-  ): void {
-    const dir = direction === 'left' ? -1 : 1;
-    ctx.beginPath();
-    ctx.moveTo(x - dir * 3, y - 5);
-    ctx.lineTo(x + dir * 2, y);
-    ctx.lineTo(x - dir * 3, y + 5);
-    ctx.stroke();
-  }
-
-  /** Fallback when the Bird entity module has not been implemented yet. */
-  private renderFallbackBird(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-    ctx.save();
-
-    // Body
-    ctx.fillStyle = COLORS.bird.body;
-    ctx.beginPath();
-    ctx.ellipse(x, y, 20, 15, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Eye
-    ctx.fillStyle = COLORS.bird.eye;
-    ctx.beginPath();
-    ctx.arc(x + 10, y - 4, 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = COLORS.bird.eyeHighlight;
-    ctx.beginPath();
-    ctx.arc(x + 11, y - 5, 1.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Beak
-    ctx.fillStyle = COLORS.bird.beak;
-    ctx.beginPath();
-    ctx.moveTo(x + 18, y - 2);
-    ctx.lineTo(x + 28, y + 2);
-    ctx.lineTo(x + 18, y + 5);
-    ctx.closePath();
-    ctx.fill();
-
-    // Wing (animated)
-    const wingAngle = Math.sin(this.elapsed * 8) * 0.3;
-    ctx.fillStyle = COLORS.bird.wing;
-    ctx.save();
-    ctx.translate(x - 5, y + 2);
-    ctx.rotate(wingAngle);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 12, 7, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.restore();
-  }
-
-  private renderButtons(ctx: CanvasRenderingContext2D): void {
-    const labels = ['Story Mode', 'Infinite Mode'];
-    const subtitles = ['20 crafted stages with a clean ramp', 'Endless play with evolving rewards'];
-    const palettes: { base: string; light: string; dark: string; sheen: string }[] = [
-      { base: '#344EBA', light: '#7D90F1', dark: '#1E2D75', sheen: '#F3D7A8' },
-      { base: '#107E72', light: '#42CCB7', dark: '#0B524D', sheen: '#CFFBF0' },
-    ];
-
-    this.buttons.forEach((btn, i) => {
-      const hovered = pointInRect(this.mouseX, this.mouseY, btn);
-      const highlight = hovered || this.selectedIndex === i;
-      const pal = palettes[i];
-      const lift = highlight ? -2.5 : 0;
-
-      ctx.save();
-
-      roundedRectPath(ctx, btn.x, btn.y + 4, btn.w, btn.h, 18);
-      ctx.fillStyle = pal.dark;
-      ctx.fill();
-
-      ctx.shadowColor = highlight ? 'rgba(15, 18, 34, 0.34)' : 'rgba(15, 18, 34, 0.26)';
-      ctx.shadowBlur = highlight ? 18 : 10;
-      ctx.shadowOffsetY = 5;
-
-      const grad = ctx.createLinearGradient(btn.x, btn.y + lift, btn.x + btn.w, btn.y + btn.h + lift);
-      grad.addColorStop(0, highlight ? pal.light : pal.base);
-      grad.addColorStop(0.58, pal.base);
-      grad.addColorStop(1, highlight ? pal.base : pal.dark);
-      roundedRectPath(ctx, btn.x, btn.y + lift, btn.w, btn.h, 18);
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-      ctx.save();
-      roundedRectPath(ctx, btn.x + 1.5, btn.y + 1 + lift, btn.w - 3, btn.h / 2.3, 17);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
-      ctx.fill();
-      ctx.restore();
-
-      roundedRectPath(ctx, btn.x, btn.y + lift, btn.w, btn.h, 18);
-      ctx.strokeStyle = highlight ? 'rgba(255, 255, 255, 0.26)' : 'rgba(255, 255, 255, 0.12)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-
-      if (this.selectedIndex === i) {
-        ctx.strokeStyle = 'rgba(244, 226, 190, 0.68)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
-
-      const icx = btn.x + 34;
-      const icy = btn.y + btn.h / 2 + lift;
-      const iconWell = ctx.createLinearGradient(btn.x + 10, btn.y + lift, btn.x + 54, btn.y + btn.h + lift);
-      iconWell.addColorStop(0, 'rgba(15, 19, 38, 0.3)');
-      iconWell.addColorStop(1, 'rgba(15, 19, 38, 0.18)');
-      ctx.fillStyle = iconWell;
-      ctx.beginPath();
-      ctx.arc(icx, icy, 18, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      if (i === 0) {
-        this.drawCompassIcon(ctx, icx, icy);
-      } else {
-        this.drawInfinityIcon(ctx, icx, icy);
-      }
-
-      ctx.fillStyle = COLORS.ui.text;
-      ctx.font = 'bold 20px "Trebuchet MS", "Segoe UI", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(labels[i], btn.x + 64, btn.y + lift + 20);
-
-      ctx.font = '600 11px "Trebuchet MS", "Segoe UI", sans-serif';
-      ctx.fillStyle = 'rgba(255, 245, 226, 0.72)';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(subtitles[i], btn.x + 64, btn.y + lift + 38);
-
-      ctx.restore();
-    });
-  }
-
-  /** Canvas-drawn compass star icon for story mode. */
-  private drawCompassIcon(ctx: CanvasRenderingContext2D, icx: number, icy: number): void {
-    ctx.save();
-    ctx.translate(icx, icy);
-    ctx.rotate(Math.sin(this.elapsed * 0.5) * 0.06);
-    ctx.strokeStyle = 'rgba(255, 247, 226, 0.92)';
-    ctx.fillStyle = 'rgba(255, 247, 226, 0.92)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(0, -11);
-    ctx.lineTo(3.4, -3.4);
-    ctx.lineTo(11, 0);
-    ctx.lineTo(3.4, 3.4);
-    ctx.lineTo(0, 11);
-    ctx.lineTo(-3.4, 3.4);
-    ctx.lineTo(-11, 0);
-    ctx.lineTo(-3.4, -3.4);
-    ctx.closePath();
-    ctx.globalAlpha = 0.26;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  /** Canvas-drawn lemniscate (infinity symbol) icon. */
-  private drawInfinityIcon(ctx: CanvasRenderingContext2D, icx: number, icy: number): void {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.lineWidth = 2.5;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(icx, icy);
-    ctx.bezierCurveTo(icx + 6, icy - 9, icx + 14, icy - 9, icx + 14, icy);
-    ctx.bezierCurveTo(icx + 14, icy + 9, icx + 6, icy + 9, icx, icy);
-    ctx.bezierCurveTo(icx - 6, icy - 9, icx - 14, icy - 9, icx - 14, icy);
-    ctx.bezierCurveTo(icx - 14, icy + 9, icx - 6, icy + 9, icx, icy);
-    ctx.stroke();
-  }
-
-  /** "Choose Your Adventure" header inside the action panel. */
-  private renderPanelHeader(ctx: CanvasRenderingContext2D): void {
-    const panel = MENU_LAYOUT.actionPanel;
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255, 247, 230, 0.9)';
-    ctx.font = 'bold 22px Georgia, Cambria, "Times New Roman", serif';
-    ctx.fillText('Choose a Flight Path', panel.x + panel.w / 2, panel.y + 32);
-    ctx.fillStyle = 'rgba(255, 242, 226, 0.58)';
-    ctx.font = '600 11px "Trebuchet MS", "Segoe UI", sans-serif';
-    ctx.fillText('Story adventure or endless score chase.', panel.x + panel.w / 2, panel.y + 52);
-    ctx.restore();
-  }
-
-  private renderFooterSummary(ctx: CanvasRenderingContext2D): void {
-    const storyBest = ScoreManager.getHighScore('story');
-    const infiniteBest = ScoreManager.getHighScore('infinite');
-    const chip = MENU_LAYOUT.footerChip;
-
-    ctx.save();
-    roundedRectPath(ctx, chip.x, chip.y, chip.w, chip.h, 18);
-    const fill = ctx.createLinearGradient(chip.x, chip.y, chip.x, chip.y + chip.h);
-    fill.addColorStop(0, 'rgba(21, 24, 44, 0.7)');
-    fill.addColorStop(1, 'rgba(14, 18, 34, 0.82)');
-    ctx.fillStyle = fill;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 232, 202, 0.16)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = COLORS.ui.text;
-    ctx.font = '700 12px "Trebuchet MS", "Segoe UI", sans-serif';
-    ctx.fillText(`Story ${storyBest} • Infinite ${infiniteBest}`, chip.x + chip.w / 2, chip.y + 9);
-
-    ctx.fillStyle = 'rgba(255, 239, 221, 0.58)';
-    ctx.font = '600 10px "Trebuchet MS", "Segoe UI", sans-serif';
-    ctx.fillText('Arrows or Tab to move • Enter or Space to play', chip.x + chip.w / 2, chip.y + 24);
-    ctx.restore();
-  }
-
-  /** Draw a 5-pointed star centered at (cx, cy). */
-  private drawStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, outerR: number, innerR: number): void {
-    const points = 5;
-    ctx.beginPath();
-    for (let i = 0; i < points * 2; i++) {
-      const r = i % 2 === 0 ? outerR : innerR;
-      const angle = (i * Math.PI) / points - Math.PI / 2;
-      const x = cx + r * Math.cos(angle);
-      const y = cy + r * Math.sin(angle);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  private renderSoundToggle(ctx: CanvasRenderingContext2D): void {
-    const enabled = !AudioManager.getInstance().muted;
-    const hovered = pointInRect(this.mouseX, this.mouseY, this.soundButton);
-    drawIconToggle(ctx, this.soundButton, {
-      label: enabled ? 'SFX' : 'OFF',
-      tone: enabled ? 'cyan' : 'slate',
-      hovered,
-      selected: hovered,
-    });
-  }
-
-  /* -------- helpers -------- */
-
-  private selectButton(index: number): void {
-    if (index === 0) this.onStartStory();
-    else if (index === 1) this.onStartInfinite();
-  }
-
-  private cycleSkin(): void {
-    const audio = AudioManager.getInstance();
-    const currentIndex = AVAILABLE_SKINS.indexOf(audio.birdSkin);
-    const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % AVAILABLE_SKINS.length : 0;
-    audio.birdSkin = AVAILABLE_SKINS[nextIndex];
-    audio.playClick();
-
-    if (this.bird) {
-      this.bird.skin = audio.birdSkin;
-    }
-  }
-
-  private renderActionPanel(ctx: CanvasRenderingContext2D): void {
-    drawGlassPanel(ctx, MENU_LAYOUT.actionPanel, {
-      accent: 'rgba(111, 150, 242, 0.14)',
-    });
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(MENU_LAYOUT.actionPanel.x + 24, MENU_LAYOUT.actionPanel.y + 68);
-    ctx.lineTo(MENU_LAYOUT.actionPanel.x + MENU_LAYOUT.actionPanel.w - 24, MENU_LAYOUT.actionPanel.y + 68);
-    ctx.moveTo(MENU_LAYOUT.actionPanel.x + 24, MENU_LAYOUT.footerChip.y - 12);
-    ctx.lineTo(MENU_LAYOUT.actionPanel.x + MENU_LAYOUT.actionPanel.w - 24, MENU_LAYOUT.footerChip.y - 12);
-    ctx.stroke();
-  }
-
-  private initSoilDecorations(): void {
-    const kinds: SoilDecorationKind[] = ['pebble', 'crystal', 'coin', 'mushroom', 'flower'];
-    const groundTop = GAME_HEIGHT - GROUND_HEIGHT + 10;
-    const zones = [
-      { minX: 28, maxX: 214, count: 5 },
-      { minX: 566, maxX: 772, count: 5 },
-    ];
-
-    this.soilDecorations = zones.flatMap((zone) => Array.from({ length: zone.count }, () => ({
-      kind: kinds[Math.floor(Math.random() * kinds.length)],
-      x: zone.minX + Math.random() * (zone.maxX - zone.minX),
-      baseY: groundTop + 8 + Math.random() * 22,
-      scale: 0.72 + Math.random() * 0.52,
-      phase: Math.random() * Math.PI * 2,
-      tilt: -0.28 + Math.random() * 0.56,
-    })));
-  }
-
-  private renderSoilDecorations(ctx: CanvasRenderingContext2D): void {
-    const groundY = GAME_HEIGHT - GROUND_HEIGHT;
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, groundY + 8, GAME_WIDTH, GROUND_HEIGHT - 8);
-    ctx.clip();
-
-    ctx.fillStyle = 'rgba(74, 48, 24, 0.12)';
-    ctx.fillRect(0, groundY + 8, GAME_WIDTH, 10);
-
-    this.soilDecorations.forEach((decoration) => {
-      const bob = Math.sin(this.elapsed * 1.2 + decoration.phase) * 1.2;
-
-      ctx.save();
-      ctx.translate(decoration.x, decoration.baseY + bob);
-      ctx.scale(decoration.scale, decoration.scale);
-      ctx.rotate(decoration.tilt * 0.25);
-
-      switch (decoration.kind) {
-        case 'pebble':
-          this.renderPebbleDecoration(ctx);
-          break;
-        case 'crystal':
-          this.renderCrystalDecoration(ctx, decoration.phase);
-          break;
-        case 'coin':
-          this.renderCoinDecoration(ctx, decoration.phase);
-          break;
-        case 'mushroom':
-          this.renderMushroomDecoration(ctx);
-          break;
-        case 'flower':
-          this.renderFlowerDecoration(ctx);
-          break;
-      }
-
-      ctx.restore();
-    });
-
-    ctx.restore();
-  }
-
-  private renderPebbleDecoration(ctx: CanvasRenderingContext2D): void {
-    // Large pebble
-    ctx.fillStyle = 'rgba(85, 65, 42, 0.75)';
-    ctx.beginPath();
-    ctx.ellipse(-5, 2, 7, 4.5, -0.1, 0, Math.PI * 2);
-    ctx.fill();
-    // Highlight on large pebble
-    ctx.fillStyle = 'rgba(180, 155, 120, 0.35)';
-    ctx.beginPath();
-    ctx.ellipse(-6, 0.5, 3, 2, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    // Medium pebble
-    ctx.fillStyle = 'rgba(95, 72, 48, 0.7)';
-    ctx.beginPath();
-    ctx.ellipse(4, 0, 5, 3.5, 0.15, 0, Math.PI * 2);
-    ctx.fill();
-    // Small pebble
-    ctx.fillStyle = 'rgba(75, 58, 38, 0.65)';
-    ctx.beginPath();
-    ctx.ellipse(10, 2.5, 3.5, 2.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  private renderCrystalDecoration(ctx: CanvasRenderingContext2D, phase: number): void {
-    // Main crystal body
-    ctx.fillStyle = 'rgba(100, 180, 255, 0.7)';
-    ctx.beginPath();
-    ctx.moveTo(0, -13);
-    ctx.lineTo(5, -3);
-    ctx.lineTo(2, 7);
-    ctx.lineTo(-4, -1);
-    ctx.closePath();
-    ctx.fill();
-    // Left facet (darker)
-    ctx.fillStyle = 'rgba(70, 140, 220, 0.5)';
-    ctx.beginPath();
-    ctx.moveTo(0, -13);
-    ctx.lineTo(-4, -1);
-    ctx.lineTo(2, 7);
-    ctx.closePath();
-    ctx.fill();
-    // Specular highlight
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-    ctx.beginPath();
-    ctx.moveTo(-1, -10);
-    ctx.lineTo(2, -4);
-    ctx.lineTo(-1, 0);
-    ctx.closePath();
-    ctx.fill();
-    // Animated sparkle at tip
-    const sparkAlpha = 0.3 + 0.3 * Math.sin(this.elapsed * 3 + phase);
-    ctx.fillStyle = `rgba(255, 255, 255, ${sparkAlpha})`;
-    ctx.beginPath();
-    ctx.arc(0, -12, 1.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  private renderCoinDecoration(ctx: CanvasRenderingContext2D, phase: number): void {
-    // Coin body
-    ctx.fillStyle = COLORS.ui.gold;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 7, 5.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Rim
-    ctx.strokeStyle = '#C5A200';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 7, 5.5, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    // Inner circle detail
-    ctx.strokeStyle = 'rgba(200, 160, 0, 0.5)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 4.5, 3.5, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    // Tiny 4-point star in center
-    ctx.fillStyle = 'rgba(180, 140, 0, 0.6)';
-    this.drawStar(ctx, 0, 0, 2.5, 1);
-    // Animated glint
-    const glintAlpha = 0.2 + 0.3 * Math.sin(this.elapsed * 2.2 + phase);
-    ctx.strokeStyle = `rgba(255, 255, 255, ${glintAlpha})`;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 4, -0.7, 0.4);
-    ctx.stroke();
-  }
-
-  private renderMushroomDecoration(ctx: CanvasRenderingContext2D): void {
-    // Stem with taper
-    ctx.fillStyle = '#F0E0D0';
-    ctx.beginPath();
-    ctx.moveTo(-2, -1);
-    ctx.lineTo(-1.5, 9);
-    ctx.lineTo(1.5, 9);
-    ctx.lineTo(2, -1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(160, 130, 100, 0.4)';
-    ctx.lineWidth = 0.6;
-    ctx.stroke();
-
-    // Cap with radial gradient
-    const capGrad = ctx.createRadialGradient(0, -5, 1, 0, -2, 9);
-    capGrad.addColorStop(0, '#FF6B4A');
-    capGrad.addColorStop(0.7, '#E05535');
-    capGrad.addColorStop(1, '#C04020');
-    ctx.fillStyle = capGrad;
-    ctx.beginPath();
-    ctx.arc(0, -2, 9, Math.PI, 0);
-    ctx.closePath();
-    ctx.fill();
-
-    // Cap outline
-    ctx.strokeStyle = 'rgba(120, 40, 20, 0.35)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.arc(0, -2, 9, Math.PI, 0);
-    ctx.stroke();
-
-    // Spots
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-    ctx.beginPath();
-    ctx.arc(-4, -5, 1.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(2, -7, 1.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(5, -4, 1.0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Gill lines under cap
-    ctx.strokeStyle = 'rgba(160, 120, 90, 0.25)';
-    ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    for (const angle of [-0.6, -0.3, 0, 0.3, 0.6]) {
-      const x1 = Math.sin(angle) * 2;
-      const x2 = Math.sin(angle) * 7;
-      ctx.moveTo(x1, -1);
-      ctx.lineTo(x2, -1);
-    }
-    ctx.stroke();
-  }
-
-  private renderFlowerDecoration(ctx: CanvasRenderingContext2D): void {
-    // Stem
-    ctx.strokeStyle = 'rgba(60, 160, 60, 0.5)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, 3);
-    ctx.lineTo(0, 10);
-    ctx.stroke();
-
-    // 5 petals
-    ctx.fillStyle = 'rgba(255, 180, 210, 0.7)';
-    for (let i = 0; i < 5; i++) {
-      const angle = (i * Math.PI * 2) / 5 - Math.PI / 2;
-      const px = Math.cos(angle) * 4;
-      const py = Math.sin(angle) * 4;
-      ctx.beginPath();
-      ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Yellow center
-    ctx.fillStyle = 'rgba(255, 220, 80, 0.85)';
-    ctx.beginPath();
-    ctx.arc(0, 0, 2, 0, Math.PI * 2);
-    ctx.fill();
+    c.restore();
   }
 }

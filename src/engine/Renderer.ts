@@ -51,7 +51,10 @@ export class Renderer {
    * `devicePixelRatio` so drawing stays sharp on HiDPI displays.
    */
   setupCanvas(width: number, height: number): void {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.max(
+      1,
+      Math.min(3, (window.devicePixelRatio * parseFloat(this.canvas.style.width || '800')) / 800),
+    );
     this.logicalWidth = width;
     this.logicalHeight = height;
 

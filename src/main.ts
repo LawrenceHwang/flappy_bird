@@ -1,6 +1,9 @@
 import './styles/main.css';
 import { Game } from './engine/Game';
-import { artAssets } from './graphics/assets';
+import '@fontsource/anton/latin-400.css';
+import '@fontsource/space-grotesk/latin-700.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
+import { studio } from './graphics/flight-models';
 import { drawLoadingSplash, drawStartupErrorSplash, type Rect } from './graphics/ui-kit';
 import { GAME_HEIGHT, GAME_WIDTH } from './utils/constants';
 
@@ -55,7 +58,12 @@ function getCanvasPoint(event: MouseEvent | PointerEvent): { x: number; y: numbe
 }
 
 function isPointInRect(point: { x: number; y: number }, rect: Rect): boolean {
-  return point.x >= rect.x && point.x <= rect.x + rect.w && point.y >= rect.y && point.y <= rect.y + rect.h;
+  return (
+    point.x >= rect.x &&
+    point.x <= rect.x + rect.w &&
+    point.y >= rect.y &&
+    point.y <= rect.y + rect.h
+  );
 }
 
 function updateRetryHover(nextHovered: boolean): void {
@@ -125,8 +133,12 @@ async function startBoot(): Promise<void> {
   canvas.style.cursor = '';
   redrawStartupSplash();
 
-  bootPromise = artAssets
-    .preload()
+  bootPromise = Promise.all([
+    document.fonts.load('400 24px Anton'),
+    document.fonts.load('700 16px "Space Grotesk"'),
+    document.fonts.load('500 12px "IBM Plex Mono"'),
+  ])
+    .then(() => studio())
     .then(() => {
       if (gameStarted) {
         return;

@@ -1,15 +1,12 @@
+import { studio } from '../graphics/flight-models';
+import { AudioManager } from '../audio/AudioManager';
 import type { Scene, InputAction, GameMode, Difficulty } from '../utils/types';
 import { COLORS } from '../utils/colors';
 import { GAME_WIDTH, GAME_HEIGHT } from '../utils/constants';
 import { clamp, easeOutCubic } from '../utils/math';
 import { ParticleEmitter } from '../entities/Particles';
-import { GRAPHICS_THEME } from '../graphics/theme';
-import {
-  drawButton,
-  drawGlassPanel,
-  drawSceneTitle,
-  roundedRectPath,
-} from '../graphics/ui-kit';
+import { Background } from '../entities/Background';
+import { drawButton, drawPanel, drawSceneTitle, label } from '../graphics/ui-kit';
 
 interface ButtonRect {
   x: number;
@@ -157,10 +154,13 @@ export class GameOverScene implements Scene {
   }
 
   exit(): void {
-    if (this.canvas && this.onMouseMove) this.canvas.removeEventListener('mousemove', this.onMouseMove);
-    if (this.canvas && this.onMouseClick) this.canvas.removeEventListener('click', this.onMouseClick);
+    if (this.canvas && this.onMouseMove)
+      this.canvas.removeEventListener('mousemove', this.onMouseMove);
+    if (this.canvas && this.onMouseClick)
+      this.canvas.removeEventListener('click', this.onMouseClick);
     if (this.onKeyDown) document.removeEventListener('keydown', this.onKeyDown);
-    if (this.canvas && this.onTouchStart) this.canvas.removeEventListener('touchstart', this.onTouchStart);
+    if (this.canvas && this.onTouchStart)
+      this.canvas.removeEventListener('touchstart', this.onTouchStart);
 
     this.onMouseMove = null;
     this.onMouseClick = null;
@@ -176,6 +176,7 @@ export class GameOverScene implements Scene {
 
   update(dt: number): void {
     this.elapsed += dt;
+    this.meadow.update(dt, 0);
 
     if (!this.scoreAnimDone) {
       const t = clamp(this.elapsed / 1.2, 0, 1);
@@ -197,17 +198,11 @@ export class GameOverScene implements Scene {
 
   render(ctx: CanvasRenderingContext2D): void {
     const panel = { x: GAME_WIDTH / 2 - 228, y: GAME_HEIGHT / 2 - 162, w: 456, h: 324 };
-    const title =
-      this.mode === 'story' && this.level !== undefined
-        ? `Level ${this.level} Failed`
-        : 'Game Over';
+    const title = this.mode === 'story' && this.level !== undefined ? 'Flight ended' : 'Game Over';
 
-    ctx.fillStyle = 'rgba(6, 9, 22, 0.72)';
-    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    this.meadow.render(ctx, undefined, undefined, true);
 
-    drawGlassPanel(ctx, panel, {
-      accent: this.isHighScore ? 'rgba(245, 206, 117, 0.16)' : 'rgba(96, 116, 255, 0.14)',
-    });
+    drawPanel(ctx, panel);
     drawSceneTitle(ctx, {
       x: GAME_WIDTH / 2,
       y: panel.y + 54,
@@ -215,20 +210,28 @@ export class GameOverScene implements Scene {
       width: 340,
     });
 
+    ctx.save();
+    ctx.translate(333, 201 + Math.sin(this.elapsed * 3) * 3);
+    studio().bird(
+      ctx,
+      AudioManager.getInstance().birdSkin,
+      156,
+      this.elapsed,
+      0.45 * Math.cos(this.elapsed * 6),
+      -0.16,
+      0.1,
+    );
+    ctx.restore();
     this.renderScoreCard(ctx, panel.y + 112);
-    this.renderInfoChip(ctx, panel.y + 228);
+    this.renderInfoChip(ctx, panel.y + 214);
 
     drawButton(ctx, this.retryButton, {
       label: 'Retry',
-      leadingIcon: '↻',
-      tone: 'violet',
       hovered: pointInRect(this.mouseX, this.mouseY, this.retryButton),
       selected: this.selectedIndex === 0,
     });
     drawButton(ctx, this.menuButton, {
       label: 'Back to Menu',
-      leadingIcon: '⌂',
-      tone: 'slate',
       hovered: pointInRect(this.mouseX, this.mouseY, this.menuButton),
       selected: this.selectedIndex === 1,
     });
@@ -236,60 +239,15 @@ export class GameOverScene implements Scene {
     this.particles?.render(ctx);
   }
 
+  private readonly meadow = new Background();
   private renderScoreCard(ctx: CanvasRenderingContext2D, topY: number): void {
-    const x = GAME_WIDTH / 2 - 86;
-    const y = topY;
-    const w = 172;
-    const h = 92;
-
-    ctx.save();
-    roundedRectPath(ctx, x, y, w, h, 20);
-    const fill = ctx.createLinearGradient(x, y, x, y + h);
-    fill.addColorStop(0, GRAPHICS_THEME.surface.chipTop);
-    fill.addColorStop(1, GRAPHICS_THEME.surface.chipBottom);
-    ctx.fillStyle = fill;
-    ctx.fill();
-    ctx.strokeStyle = GRAPHICS_THEME.hud.badgeStroke;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.fillStyle = GRAPHICS_THEME.text.muted;
-    ctx.font = GRAPHICS_THEME.fonts.label;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText('SCORE', GAME_WIDTH / 2, y + 14);
-
-    ctx.font = '700 46px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
-    ctx.textBaseline = 'middle';
-    const grad = ctx.createLinearGradient(x + 12, y + 26, x + w - 12, y + h);
-    grad.addColorStop(0, '#fffef4');
-    grad.addColorStop(0.4, '#ffe6be');
-    grad.addColorStop(1, '#f7b58b');
-    ctx.fillStyle = grad;
-    ctx.fillText(`${this.displayScore}`, GAME_WIDTH / 2, y + 56);
-    ctx.restore();
+    label(ctx, 'SCORE', 459, topY, 14);
+    label(ctx, String(this.displayScore), 459, topY + 52, 62, '#ffad4c');
   }
-
   private renderInfoChip(ctx: CanvasRenderingContext2D, y: number): void {
     const text = this.getInfoChipText();
 
-    ctx.save();
-    ctx.font = '600 12px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
-    const width = Math.max(196, Math.min(320, ctx.measureText(text).width + 34));
-    const rect = { x: GAME_WIDTH / 2 - width / 2, y, w: width, h: 30 };
-
-    roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, 15);
-    ctx.fillStyle = this.isHighScore ? 'rgba(245, 206, 117, 0.16)' : 'rgba(96, 116, 255, 0.12)';
-    ctx.fill();
-    ctx.strokeStyle = this.isHighScore ? 'rgba(245, 206, 117, 0.28)' : 'rgba(255, 255, 255, 0.12)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = GRAPHICS_THEME.text.secondary;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, GAME_WIDTH / 2, rect.y + rect.h / 2);
-    ctx.restore();
+    label(ctx, text, 400, y, 15);
   }
 
   private getInfoChipText(): string {

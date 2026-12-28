@@ -1,4 +1,4 @@
-import { artAssets } from '../graphics/assets';
+import { rewardIcon } from '../graphics/assets';
 import { COLORS } from '../utils/colors';
 import type { AABB, RewardType } from '../utils/types';
 
@@ -63,9 +63,9 @@ export class Reward {
 
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(this.rotationAngle);
+    ctx.scale(0.85 + 0.15 * Math.cos(this.rotationAngle * 5), 1);
     ctx.drawImage(
-      artAssets.getRewardIcon(this.type),
+      rewardIcon(this.type),
       -this.width * 0.62,
       -this.height * 0.62,
       this.width * 1.24,

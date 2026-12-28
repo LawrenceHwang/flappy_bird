@@ -6,8 +6,8 @@ type TransitionPhase = 'fade-out' | 'fade-in';
 /**
  * Manages scene lifecycle and transitions.
  *
- * During a fade transition the outgoing scene dims to black, the scenes swap,
- * then the incoming scene brightens from black — each half taking FADE_DURATION.
+ * During a fade transition the outgoing scene fades to midnight blue, the scenes swap,
+ * then the incoming scene fades into view — each half taking FADE_DURATION.
  * Input is blocked while a transition is in progress.
  */
 export class SceneManager {
@@ -17,7 +17,7 @@ export class SceneManager {
   private transitionPhase: TransitionPhase | null = null;
   private transitionProgress = 0;
 
-  /** Switch to a new scene, optionally through a fade-to-black transition. */
+  /** Switch to a new scene, optionally through a fade transition. */
   switchTo(scene: Scene, transition: 'fade' | 'none' = 'none'): void {
     if (transition === 'none' || !this.currentScene) {
       this.currentScene?.exit();
@@ -63,12 +63,12 @@ export class SceneManager {
     if (this.transitionPhase === 'fade-out' && this.outgoingScene) {
       this.outgoingScene.render(ctx);
       const alpha = Math.min(1, this.transitionProgress);
-      ctx.fillStyle = `rgba(0, 0, 0, ${alpha})`;
+      ctx.fillStyle = `rgba(15, 12, 34, ${alpha})`;
       ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
     } else if (this.transitionPhase === 'fade-in' && this.currentScene) {
       this.currentScene.render(ctx);
       const alpha = Math.max(0, 1 - this.transitionProgress);
-      ctx.fillStyle = `rgba(0, 0, 0, ${alpha})`;
+      ctx.fillStyle = `rgba(15, 12, 34, ${alpha})`;
       ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
     } else {
       this.currentScene?.render(ctx);

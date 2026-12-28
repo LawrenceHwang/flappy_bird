@@ -49,7 +49,7 @@ import type {
   RewardType,
   Scene,
 } from '../utils/types';
-import { drawGlassPanel } from '../graphics/ui-kit';
+import { drawPanel } from '../graphics/ui-kit';
 import { HUD } from '../ui/HUD';
 import { getPauseButtons, renderPauseOverlay } from './PauseScene';
 
@@ -84,10 +84,14 @@ function toCanvasCoords(
 
 function rewardDuration(type: RewardType): number {
   switch (type) {
-    case 'multiplier': return MULTIPLIER_DURATION;
-    case 'shield': return SHIELD_DURATION;
-    case 'slowmo': return SLOWMO_DURATION;
-    case 'shrink': return SHRINK_DURATION;
+    case 'multiplier':
+      return MULTIPLIER_DURATION;
+    case 'shield':
+      return SHIELD_DURATION;
+    case 'slowmo':
+      return SLOWMO_DURATION;
+    case 'shrink':
+      return SHRINK_DURATION;
   }
 }
 
@@ -391,7 +395,12 @@ export class GameScene implements Scene {
       if (collected) {
         this.activateReward(collected);
         AudioManager.getInstance().playReward();
-        this.particles.emit(this.bird.centerX, this.bird.centerY, REWARD_PARTICLE_COUNT, COLORS.particles.reward);
+        this.particles.emit(
+          this.bird.centerX,
+          this.bird.centerY,
+          REWARD_PARTICLE_COUNT,
+          COLORS.particles.reward,
+        );
       }
     }
 
@@ -431,9 +440,6 @@ export class GameScene implements Scene {
 
     // Particles
     this.particles.render(ctx);
-
-    // Ground
-    this.renderGround(ctx);
 
     if (shaking) ctx.restore();
 
@@ -487,11 +493,17 @@ export class GameScene implements Scene {
 
   private flapBird(): void {
     this.bird.flap();
-    this.particles.emit(this.bird.centerX - 6, this.bird.centerY + 4, FLAP_PARTICLE_COUNT, COLORS.particles.flap, {
-      direction: Math.PI * 0.75,
-      speedMin: 1,
-      speedMax: 2.5,
-    });
+    this.particles.emit(
+      this.bird.centerX - 6,
+      this.bird.centerY + 4,
+      FLAP_PARTICLE_COUNT,
+      COLORS.particles.flap,
+      {
+        direction: Math.PI * 0.75,
+        speedMin: 1,
+        speedMax: 2.5,
+      },
+    );
     AudioManager.getInstance().playFlap();
   }
 
@@ -553,7 +565,8 @@ export class GameScene implements Scene {
   private updateScale(dt: number, pipes: readonly Pipe[]): void {
     const target = this.hasReward('shrink') ? SHRINK_FACTOR : 1;
     const next = approachExp(this.scaleFactor, target, SHRINK_EASE_RATE, dt);
-    if (next > this.scaleFactor && this.collidesWithPipe(this.bird.getCollider(next), pipes)) return;
+    if (next > this.scaleFactor && this.collidesWithPipe(this.bird.getCollider(next), pipes))
+      return;
     this.scaleFactor = Math.abs(next - target) < 0.001 ? target : next;
   }
 
@@ -569,10 +582,16 @@ export class GameScene implements Scene {
     this.invulnerable = SHIELD_GRACE_DURATION;
     this.hitStop = SHIELD_HIT_STOP_DURATION;
     this.addShake(SHAKE_SHIELD_INTENSITY);
-    this.particles.emit(this.bird.centerX, this.bird.centerY, REWARD_PARTICLE_COUNT * 2, COLORS.particles.reward, {
-      speedMin: 2,
-      speedMax: 5,
-    });
+    this.particles.emit(
+      this.bird.centerX,
+      this.bird.centerY,
+      REWARD_PARTICLE_COUNT * 2,
+      COLORS.particles.reward,
+      {
+        speedMin: 2,
+        speedMax: 5,
+      },
+    );
     AudioManager.getInstance().playReward();
     this.vibrate(20);
   }
@@ -613,7 +632,12 @@ export class GameScene implements Scene {
     this.addShake(SHAKE_DEATH_INTENSITY);
     this.flashAlpha = this.reducedMotion ? 0.25 : 0.55;
     AudioManager.getInstance().playCollision();
-    this.particles.emit(this.bird.centerX, this.bird.centerY, DEATH_PARTICLE_COUNT, COLORS.particles.death);
+    this.particles.emit(
+      this.bird.centerX,
+      this.bird.centerY,
+      DEATH_PARTICLE_COUNT,
+      COLORS.particles.death,
+    );
     this.vibrate(40);
   }
 
@@ -662,7 +686,8 @@ export class GameScene implements Scene {
     this.hud.render(ctx, {
       score: this.score,
       mode: this.mode,
-      timer: this.mode === 'story' && this.state === 'playing' ? Math.max(0, this.timer) : undefined,
+      timer:
+        this.mode === 'story' && this.state === 'playing' ? Math.max(0, this.timer) : undefined,
       level: this.levelConfig?.level,
       activeRewards: this.activeRewards,
       paused: false,
@@ -672,10 +697,27 @@ export class GameScene implements Scene {
 
   private renderShieldGlow(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    ctx.globalAlpha = 0.25;
-    ctx.fillStyle = COLORS.reward.shield;
+    const r = 30 * Math.max(0.6, this.scaleFactor);
+    const g = ctx.createRadialGradient(
+      this.bird.centerX,
+      this.bird.centerY,
+      0,
+      this.bird.centerX,
+      this.bird.centerY,
+      r,
+    );
+    g.addColorStop(0, '#fff0');
+    g.addColorStop(0.75, '#70ecff40');
+    g.addColorStop(1, '#44aaffaa');
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(this.bird.centerX, this.bird.centerY, 30 * Math.max(0.6, this.scaleFactor), 0, Math.PI * 2);
+    ctx.arc(
+      this.bird.centerX,
+      this.bird.centerY,
+      30 * Math.max(0.6, this.scaleFactor),
+      0,
+      Math.PI * 2,
+    );
     ctx.fill();
     ctx.strokeStyle = COLORS.reward.shield;
     ctx.globalAlpha = 0.5;
@@ -686,32 +728,32 @@ export class GameScene implements Scene {
 
   private renderReadyOverlay(ctx: CanvasRenderingContext2D): void {
     const panel = { x: GAME_WIDTH / 2 - 174, y: GAME_HEIGHT / 2 - 46, w: 348, h: 96 };
-    drawGlassPanel(ctx, panel, { accent: 'rgba(96, 116, 255, 0.12)' });
+    drawPanel(ctx, panel);
 
-    ctx.font = '700 28px Georgia, Cambria, "Times New Roman", serif';
+    ctx.font = '700 28px "Space Grotesk"';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = COLORS.ui.text;
-    ctx.fillText('Ready for Takeoff?', GAME_WIDTH / 2, panel.y + 34);
+    ctx.fillStyle = '#fff5df';
+    ctx.fillText('Ready to fly?', GAME_WIDTH / 2, panel.y + 34);
 
-    ctx.font = '600 14px "Trebuchet MS", "Segoe UI", sans-serif';
-    ctx.fillStyle = 'rgba(255, 245, 230, 0.9)';
-    ctx.fillText('Press Space, Enter, click, or tap to launch', GAME_WIDTH / 2, panel.y + 64);
+    ctx.font = '700 14px "Space Grotesk"';
+    ctx.fillStyle = '#e2d4d5';
+    ctx.fillText('Tap, click or press Space to launch', GAME_WIDTH / 2, panel.y + 64);
   }
 
   private renderCountdownOverlay(ctx: CanvasRenderingContext2D): void {
     const count = Math.max(1, Math.ceil(this.countdownRemaining));
     const panel = { x: GAME_WIDTH / 2 - 88, y: GAME_HEIGHT / 2 - 92, w: 176, h: 176 };
-    drawGlassPanel(ctx, panel, { accent: 'rgba(245, 206, 117, 0.12)' });
+    drawPanel(ctx, panel);
 
-    ctx.font = '700 82px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+    ctx.font = '400 82px Anton';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = COLORS.ui.text;
+    ctx.fillStyle = '#fff5df';
     ctx.fillText(`${count}`, GAME_WIDTH / 2, GAME_HEIGHT / 2 - 10);
 
-    ctx.font = '600 14px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(255, 239, 214, 0.74)';
+    ctx.font = '700 14px "Space Grotesk"';
+    ctx.fillStyle = '#e2d4d5';
     ctx.fillText('Get ready', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 48);
   }
 
@@ -725,51 +767,22 @@ export class GameScene implements Scene {
       w: 308,
       h: 40,
     };
-    drawGlassPanel(ctx, panel, {
-      radius: 20,
-      accent: 'rgba(255, 177, 140, 0.12)',
-    });
+    drawPanel(ctx, panel);
 
-    ctx.font = '700 14px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+    ctx.font = '700 14px "Space Grotesk"';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = COLORS.ui.text;
+    ctx.fillStyle = '#fff5df';
     ctx.globalAlpha = 0.72 + 0.28 * Math.sin(Date.now() / 400);
     ctx.fillText('Tap, click, or press Enter to continue', GAME_WIDTH / 2, panel.y + panel.h / 2);
     ctx.globalAlpha = 1;
   }
 
   private isOverlayActive(): boolean {
-    return this.paused || this.state === 'ready' || this.state === 'countdown' || this.state === 'dead';
+    return (
+      this.paused || this.state === 'ready' || this.state === 'countdown' || this.state === 'dead'
+    );
   }
-
-  private renderGround(ctx: CanvasRenderingContext2D): void {
-    const y = GAME_HEIGHT - GROUND_HEIGHT;
-    const glow = ctx.createLinearGradient(0, y, 0, y + 18);
-    glow.addColorStop(0, 'rgba(150, 237, 177, 0.4)');
-    glow.addColorStop(1, 'rgba(150, 237, 177, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, y - 4, GAME_WIDTH, 18);
-
-    ctx.fillStyle = 'rgba(49, 124, 67, 0.55)';
-    ctx.fillRect(0, y + 2, GAME_WIDTH, 10);
-
-    for (let i = 0; i < 32; i++) {
-      const bladeX = i * (GAME_WIDTH / 31);
-      const sway = Math.sin(this.gameTime * 2.2 + bladeX * 0.04) * 3;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(116, 224, 137, 0.75)' : 'rgba(66, 182, 103, 0.72)';
-      ctx.beginPath();
-      ctx.moveTo(bladeX - 2, y + 4);
-      ctx.lineTo(bladeX + sway, y - 10 - (i % 3));
-      ctx.lineTo(bladeX + 2, y + 4);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-
-  /* ================================================================ */
-  /*  Private — input listeners                                        */
-  /* ================================================================ */
 
   private registerListeners(): void {
     this.onVisibilityChange = () => {
@@ -800,6 +813,14 @@ export class GameScene implements Scene {
       if (e.button !== 0) return;
       if (!this.canvas) return;
       const pos = toCanvasCoords(this.canvas, e.clientX, e.clientY);
+      if (
+        !this.paused &&
+        this.state === 'playing' &&
+        pointInRect(pos.x, pos.y, { x: 738, y: 8, w: 46, h: 50 })
+      ) {
+        this.autoPause();
+        return;
+      }
 
       if (this.paused) {
         const btns = getPauseButtons();
@@ -823,12 +844,21 @@ export class GameScene implements Scene {
       if (!this.canvas || e.touches.length === 0) return;
       const touch = e.touches[0];
       const pos = toCanvasCoords(this.canvas, touch.clientX, touch.clientY);
+      if (
+        !this.paused &&
+        this.state === 'playing' &&
+        pointInRect(pos.x, pos.y, { x: 738, y: 8, w: 46, h: 50 })
+      ) {
+        this.autoPause();
+        return;
+      }
 
       if (this.paused) {
         const btns = getPauseButtons();
         if (pointInRect(pos.x, pos.y, btns.resume)) this.resume();
         else if (pointInRect(pos.x, pos.y, btns.quit)) this.finishRun();
-        else if (pointInRect(pos.x, pos.y, btns.sound)) AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
+        else if (pointInRect(pos.x, pos.y, btns.sound))
+          AudioManager.getInstance().muted = !AudioManager.getInstance().muted;
         return;
       }
 
@@ -860,11 +890,15 @@ export class GameScene implements Scene {
   }
 
   private unregisterListeners(): void {
-    if (this.onVisibilityChange) document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    if (this.onVisibilityChange)
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
     if (this.onWindowBlur) window.removeEventListener('blur', this.onWindowBlur);
-    if (this.canvas && this.onMouseMove) this.canvas.removeEventListener('mousemove', this.onMouseMove);
-    if (this.canvas && this.onMouseDown) this.canvas.removeEventListener('mousedown', this.onMouseDown);
-    if (this.canvas && this.onTouchStart) this.canvas.removeEventListener('touchstart', this.onTouchStart);
+    if (this.canvas && this.onMouseMove)
+      this.canvas.removeEventListener('mousemove', this.onMouseMove);
+    if (this.canvas && this.onMouseDown)
+      this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    if (this.canvas && this.onTouchStart)
+      this.canvas.removeEventListener('touchstart', this.onTouchStart);
     if (this.onKeyDown) document.removeEventListener('keydown', this.onKeyDown);
 
     this.onVisibilityChange = null;
