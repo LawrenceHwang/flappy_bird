@@ -1,3 +1,4 @@
+import { createSentinel, sentinelSize } from './sentinel';
 import * as T from 'three';
 import type { BirdSkin } from '../utils/types';
 
@@ -28,10 +29,112 @@ function piece(
   return m;
 }
 
+// Hand-built flight goggles. The lens and its two rims share a tilted axis.
+function goggles(root: T.Group, ember: boolean) {
+  const frame = new T.Group();
+  const lenses: T.Group[] = [];
+  frame.position.set(12, 13, 0);
+  root.add(frame);
+  const strap = new T.Mesh(
+    new T.TorusGeometry(32, 3.1, 16, 64),
+    new T.MeshPhongMaterial({ color: '#492532' }),
+  );
+  strap.rotation.x = Math.PI / 2;
+  const harness = new T.Group();
+  harness.rotation.z = 0.51;
+  harness.position.set(-6, 10, 0);
+  harness.add(strap);
+  frame.add(harness);
+  const lensMat = new T.MeshPhongMaterial({
+    color: ember ? '#19bfd1' : '#ff7429',
+    specular: '#ffedc7',
+    shininess: 18,
+  });
+  const goldMat = new T.MeshPhongMaterial({ color: '#f9a43f', specular: '#ffebae', shininess: 12 });
+  for (const side of [-1, 1]) {
+    const lens = new T.Group();
+    lenses.push(lens);
+    frame.add(lens);
+    lens.position.set(16, 25, side * 15);
+    lens.rotation.set(-side * 0.79, side * 0.52, 0, 'YXZ');
+    function ring(radius: number, thickness: number, z: number, mat: T.Material) {
+      const mesh = new T.Mesh(new T.TorusGeometry(radius, thickness, 12, 48), mat);
+      mesh.position.z = z;
+      lens.add(mesh);
+    }
+    ring(13, 3.4, 0, strap.material);
+    ring(12, 2.1, 2.8, goldMat);
+    const glass = new T.Mesh(sphere, lensMat);
+    glass.scale.set(11, 11, 5);
+    glass.position.z = 3;
+    lens.add(glass);
+    piece(lens, ember ? '#07465f' : '#7b2734', 0, -2, 5, 10, 8, 3);
+    piece(lens, '#fff4d4', -3, 4, 7.6, 4.3, 1.1, 0.65).rotation.z = 0.5;
+    piece(lens, '#ffcf89', 5, -5, 7.3, 2.6, 0.65, 0.6).rotation.z = 0.57;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      piece(lens, '#88402b', 12 * Math.cos(a), 12 * Math.sin(a), 4.8, 0.72);
+    }
+    const clasp = new T.Group();
+    frame.add(clasp);
+    clasp.position.set(-12, 7, side * 32);
+    piece(clasp, '#f7a94c', 0, 0, 0, 5.9, 5.9, 2);
+    piece(clasp, '#432339', 0, 0, side * 1.2, 4.3, 4.3, 2);
+    piece(clasp, '#ffd58a', 0, 0, side * 3, 1.9, 1.9, 1);
+  }
+  const bridge = piece(frame, '#eca445', 21, 31, 0, 2.4, 2.3, 8);
+  return (down: number) => {
+    harness.rotation.z = 0.51 - 0.57 * down;
+    harness.position.set(-6 + down * 6, 10 - down * 6, 0);
+    bridge.position.set(21 + 15 * down, 31 - 26 * down, 0);
+    bridge.scale.z = 8 + 11 * down;
+    lenses.forEach((lens, i) => {
+      const side = i ? 1 : -1;
+      lens.position.set(
+        16 + 3 * down + 4 * Math.sin(Math.PI * down),
+        25 - 22 * down,
+        side * (15 + 12 * down),
+      );
+      lens.rotation.x = -side * (0.79 - 0.72 * down);
+    });
+  };
+}
+
+// A ribbon runs along the slipstream. Distant folds lag behind the knot.
+function scarf(root: T.Group, color: string, side: number) {
+  const n = 28;
+  const geometry = new T.PlaneGeometry(1, 1, n, 2);
+  const p = geometry.attributes.position;
+  const fabric = new T.Mesh(
+    geometry,
+    new T.MeshPhongMaterial({ color, side: T.DoubleSide, specular: 0x321411 }),
+  );
+  fabric.frustumCulled = false;
+  root.add(fabric);
+  return (time: number, bank: number) => {
+    for (let i = 0; i <= n; i++) {
+      const u = i / n;
+      const phase = 6.8 * u - 7 * time + side * 0.61;
+      const y = -10 + u * (Math.sin(phase) * 6 - 12 + side * 7 + bank * 12);
+      for (let j = 0; j < 3; j++) {
+        const k = j * (n + 1) + i;
+        const width = (5 + 2 * u) * (1 + 0.22 * Math.cos(phase));
+        p.setXYZ(
+          k,
+          -10 - (side === 1 ? 103 : 85) * u + (j === 1 ? 7 * u ** 8 : 0),
+          y + (j - 1) * width,
+          30 - 18 * u + side * 3 + Math.cos(phase) * u * 4 - (j - 1) ** 2,
+        );
+      }
+    }
+    p.needsUpdate = true;
+    geometry.computeVertexNormals();
+  };
+}
 function swift(ember: boolean) {
   const root = new T.Group(),
     back = ember ? '#70202e' : '#191a39',
-    blue = ember ? '#bb3621' : '#2c345f',
+    blue = ember ? '#bd351b' : '#233767',
     light = ember ? '#ff8037' : '#545995';
   const gold = '#ffb43c',
     red = ember ? '#26baba' : '#f02725';
@@ -61,6 +164,8 @@ function swift(ember: boolean) {
     geo.computeVertexNormals();
     piece(parent, color, x, y, z, 1, 1, 1, geo).rotation.z = angle;
   }
+  const lowerGoggles = goggles(root, ember);
+  const ribbons = [scarf(root, red, 1), scarf(root, ember ? '#126779' : '#a31325', -1)];
   feather(root, back, -14, -6, -7, 66, 10, 0.26, 5);
   feather(root, blue, -16, -4, -4, 78, 10, 0.03, 5);
   piece(root, back, -4, 0, 0, 43, 31, 31);
@@ -70,8 +175,7 @@ function swift(ember: boolean) {
   feather(root, blue, 14, 32, 0, 51, 9, -0.11, 10);
   feather(root, back, 12, 26, 3, 55, 9, 0.06, 9);
   const eyes: T.Group[] = [],
-    wings: T.Group[] = [],
-    tails: T.Group[] = [];
+    wings: T.Group[] = [];
   for (const side of [-1, 1]) {
     const eye = new T.Group();
     root.add(eye);
@@ -106,21 +210,19 @@ function swift(ember: boolean) {
     feather(wing, light, 0, 4, side * 19, 52, 4, -0.45, 4);
     feather(wing, ember ? '#ffb326' : '#9090ce', -3, 2, side * 20, 31, 1.7, -0.21, 3);
     piece(wing, blue, -12, 2, side * 10, 20, 12, 8).rotation.z = -0.35;
-    const tail = new T.Group();
-    root.add(tail);
-    tails.push(tail);
-    tail.position.set(-15, -10, 26);
-    feather(
-      tail,
-      side === 1 ? red : ember ? '#13707d' : '#b41229',
-      0,
-      0,
-      side * 2,
-      side === 1 ? 99 : 87,
-      5,
-      side * 0.08,
-      side * 12,
-    );
+    for (let j = 0; j < 3; j++) {
+      feather(
+        wing,
+        ember ? '#75fff2' : '#ffbe54',
+        -6 - j * 3,
+        6 - j * 3,
+        side * 21,
+        26 - j * 4,
+        1.65,
+        -0.49,
+        1,
+      );
+    }
   }
   const bill = new T.ConeGeometry(8, 21, 16);
   piece(root, gold, 48, 8, 0, 1, 1, 1, bill).rotation.z = -1.72;
@@ -130,40 +232,26 @@ function swift(ember: boolean) {
   piece(root, red, -10, -8, 30, 8, 7, 6);
   return {
     root,
-    pose(t: number, flap: number, yaw: number, pitch: number, dead: boolean) {
-      root.rotation.set(-0.08, yaw, pitch, 'ZXY');
+    pose(
+      t: number,
+      flap: number,
+      yaw: number,
+      pitch: number,
+      dead: boolean,
+      flourish: number,
+      visor: number,
+    ) {
+      lowerGoggles(visor);
+      root.rotation.set(-0.08 + flourish * 0.31, yaw - flourish * 0.28, pitch, 'ZXY');
       const blink = dead ? 0.09 : 1 - 0.94 * Math.max(0, 1 - Math.abs((t % 4) - 3.7) * 10);
       eyes.forEach((e) => (e.scale.y = blink));
       wings.forEach((w, i) => {
-        w.rotation.z = flap * 0.89 + (i ? 0 : -0.35);
+        w.rotation.z = flap * 0.8 + (i ? 0 : -0.35) - flourish * 0.37;
         w.rotation.x = (i ? 1 : -1) * flap * 0.4;
       });
-      tails.forEach((w, i) => (w.rotation.z = 0.1 * Math.sin(t * 6 + i) + 0.07));
+      for (const deform of ribbons) deform(t, pitch);
     },
   };
-}
-function pillar() {
-  const g = new T.Group();
-  const box = new T.BoxGeometry(2, 2, 2);
-  const band = (color: string, y: number, w: number, h: number) =>
-    piece(g, color, 0, y, 0, w, h, w, box);
-  band('#272741', 213, 30, 190);
-  for (let i = -2; i <= 2; i++)
-    piece(g, '#414368', i * 12, 210, 30, 2, 190, 2, box).rotation.y = 0.4;
-  for (let y = 45; y < 400; y += 64) {
-    band('#17192f', y, 31, 4);
-    band('#7c6385', y + 4, 31, 1);
-  }
-  for (const side of [-1, 1]) {
-    piece(g, side === 1 ? '#a45d6b' : '#594372', side * 29, 210, 31, 1, 190, 1, box);
-  }
-  band('#19192f', 13, 38, 12);
-  band('#ff6436', 4, 38, 3);
-  band('#ffd493', 3, 38, 1);
-  band('#685979', 23, 38, 2);
-  for (let i = -2; i <= 2; i++)
-    piece(g, '#ee9859', i * 13, 14, 39, 3, 4, 0.5, box).rotation.z = -0.52;
-  return g;
 }
 class Studio {
   renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
@@ -178,7 +266,7 @@ class Studio {
     key.position.set(4, 7, 4);
     rim.position.set(-3, 4, -5);
     this.scene.add(new T.HemisphereLight(0xbfbaff, 0xc18099, 1.7), key, rim);
-    this.pipe = this.bake(pillar(), 80, 400);
+    this.pipe = this.bake(createSentinel(), sentinelSize.width, sentinelSize.height);
   }
   draw(model: T.Group, w: number, h: number, density: number, base = 0) {
     const { renderer, scene, camera } = this;
@@ -210,9 +298,11 @@ class Studio {
     yaw: number,
     pitch: number,
     dead = false,
+    flourish = 0,
+    visor = 0,
   ) {
     const b = this.birds[skin];
-    b.pose(time, flap, yaw, pitch, dead);
+    b.pose(time, flap, yaw, pitch, dead, flourish, visor);
     ctx.drawImage(
       this.draw(b.root, 252, 252, size > 100 ? 2 : 1),
       -size / 2,

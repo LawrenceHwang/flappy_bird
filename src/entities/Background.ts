@@ -254,7 +254,27 @@ function harbor() {
     }
     c.putImageData(pixels, 0, 0);
   });
-  return { sky, water, city, roof, grain };
+  const viaduct = paint((c) => {
+    c.fillStyle = wash(c, 400, 50, '#ffb260', '#512d43', '#10152b', '#18162c');
+    c.fillRect(0, 400, 800, 50);
+    c.fillStyle = '#161329';
+    c.fillRect(0, 402, 800, 48);
+    c.fillStyle = '#88604c';
+    c.fillRect(0, 406, 800, 1);
+    for (let x = 0; x < 800; x += 100) {
+      c.fillStyle = wash(c, 410, 40, '#343449', '#101325', '#202134');
+      c.fillRect(x + 1, 410, 98, 40);
+      for (const side of [-1, 1]) {
+        line(c, x + 50, 450, x + 50 + side * 42, 412, '#0b0d1b', 8);
+        line(c, x + 50, 448, x + 50 + side * 42, 410, '#565268', 1);
+        line(c, x + 50 + side * 9, 417, x + 50 + side * 24, 417, '#10111c', 2);
+      }
+      glow(c, x + 50, 404, 22, '#ff7736aa');
+      c.fillStyle = '#ffd9a4';
+      c.fillRect(x + 44, 403, 12, 1.6);
+    }
+  });
+  return { sky, water, city, roof, grain, viaduct };
 }
 let art: ReturnType<typeof harbor>;
 export class Background {
@@ -290,12 +310,7 @@ export class Background {
       c.fillStyle = wash(c, 0, 390, top ?? '#151136', bottom ?? '#fa765f');
       c.fillRect(0, 0, 800, 400);
       c.globalAlpha = 1;
-      c.fillStyle = '#0f1028';
-      c.fillRect(0, 400, 800, 50);
-      c.fillStyle = '#ff9864';
-      c.fillRect(0, 400, 800, 2);
-      for (let x = -this.distance % 34; x < 800; x += 34)
-        line(c, x, 406, x - 15, 420, '#34314c', 6);
+      tile(art.viaduct, 1);
     } else {
       c.drawImage(art.roof, 0, 0, 800, 450);
       const shade = c.createLinearGradient(0, 0, 470, 60);
@@ -305,7 +320,7 @@ export class Background {
       c.fillStyle = shade;
       c.fillRect(0, 0, 800, 450);
     }
-    c.fillStyle = wash(c, 335, 115, '#0e0c2500', '#0d0c25dd');
+    c.fillStyle = wash(c, 335, 115, '#0e0c2500', menu ? '#0d0c25dd' : '#0d0c2555');
     c.fillRect(0, 335, 800, 115);
     c.drawImage(art.grain, 0, 0, 800, 450);
     for (let i = 0; i < 32; i++) {

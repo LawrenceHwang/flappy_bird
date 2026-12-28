@@ -1,10 +1,6 @@
+import type { GateView } from '../graphics/sentinel';
 import { getReachableGapRange } from '../engine/Physics';
-import {
-  GAME_HEIGHT,
-  GAME_WIDTH,
-  GROUND_HEIGHT,
-  MIN_PIPE_HEIGHT,
-} from '../utils/constants';
+import { GAME_HEIGHT, GAME_WIDTH, GROUND_HEIGHT, MIN_PIPE_HEIGHT } from '../utils/constants';
 import { randomRange } from '../utils/math';
 import { Pipe } from './Pipe';
 
@@ -109,9 +105,9 @@ export class PipeManager {
   }
 
   /** Draw every active pipe. */
-  render(ctx: CanvasRenderingContext2D): void {
+  render(ctx: CanvasRenderingContext2D, view: GateView): void {
     for (const pipe of this.activePipes) {
-      pipe.render(ctx);
+      pipe.render(ctx, view);
     }
   }
 

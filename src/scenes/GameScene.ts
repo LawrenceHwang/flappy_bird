@@ -343,6 +343,12 @@ export class GameScene implements Scene {
     );
 
     const pipes = this.pipeManager.getActivePipes();
+    const nearby = pipes.find((p) => p.x + p.width / 2 > this.bird.centerX - 42);
+    this.bird.approachGate(
+      dt,
+      nearby ? nearby.x + nearby.width / 2 - this.bird.centerX : Infinity,
+      effectiveSpeed,
+    );
     if (this.rewardManager && pipes.length > pipeCountBefore) {
       const newest = pipes[pipes.length - 1];
       this.rewardManager.trySpawn(newest.x, newest.gapY, newest.gapSize);
@@ -367,8 +373,9 @@ export class GameScene implements Scene {
     // Score when the bird's center passes the pipe's center (classic timing).
     let passedCount = 0;
     for (const pipe of pipes) {
-      if (!pipe.passed && pipe.x + pipe.width / 2 < this.bird.centerX) {
-        pipe.passed = true;
+      if (pipe.passedAt === null && pipe.x + pipe.width / 2 < this.bird.centerX) {
+        pipe.passedAt = this.gameTime;
+        this.bird.crossGate(Math.abs(this.bird.centerY - pipe.gapY) < pipe.gapSize * 0.1);
         passedCount++;
       }
     }
@@ -429,7 +436,12 @@ export class GameScene implements Scene {
     this.background.render(ctx, this.skyTop, this.skyBottom);
 
     // Pipes
-    this.pipeManager.render(ctx);
+    this.pipeManager.render(ctx, {
+      time: this.gameTime,
+      birdX: this.bird.centerX,
+      birdY: this.bird.centerY,
+      reducedMotion: this.reducedMotion,
+    });
 
     // Rewards
     this.rewardManager?.render(ctx);
@@ -438,7 +450,7 @@ export class GameScene implements Scene {
     if (this.hasReward('shield')) {
       this.renderShieldGlow(ctx);
     }
-    this.bird.render(ctx, this.scaleFactor);
+    this.bird.render(ctx, this.scaleFactor, this.reducedMotion);
 
     // Particles
     this.particles.render(ctx);
@@ -710,8 +722,7 @@ export class GameScene implements Scene {
     this.hud.render(ctx, {
       score: this.score,
       mode: this.mode,
-      timer:
-        this.mode === 'story' && this.state === 'playing' ? Math.max(0, this.timer) : undefined,
+      timer: this.mode === 'story' ? Math.max(0, this.timer) : undefined,
       level: this.levelConfig?.level,
       activeRewards: this.activeRewards,
       paused: false,

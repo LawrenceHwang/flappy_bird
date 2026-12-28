@@ -1,6 +1,12 @@
+import { drawSentinel, type GateView } from '../graphics/sentinel';
 import { getPipeHitboxes } from '../engine/Physics';
 import { studio } from '../graphics/flight-models';
-import { GAME_HEIGHT, GROUND_HEIGHT, PIPE_WIDTH } from '../utils/constants';
+import {
+  GAME_HEIGHT,
+  GROUND_HEIGHT,
+  PIPE_WIDTH,
+  PIPE_CAP_HITBOX_OVERHANG,
+} from '../utils/constants';
 import type { AABB } from '../utils/types';
 
 export class Pipe {
@@ -8,7 +14,7 @@ export class Pipe {
   public gapY: number;
   public readonly gapSize: number;
   public readonly width: number = PIPE_WIDTH;
-  public passed: boolean = false;
+  public passedAt: number | null = null;
   public moving: boolean;
   public oscillationSpeed: number;
   public oscillationRange: number;
@@ -43,18 +49,20 @@ export class Pipe {
     }
   }
 
-  render(ctx: CanvasRenderingContext2D): void {
-    const topHeight = this.gapY - this.gapSize / 2;
-    const bottomY = this.gapY + this.gapSize / 2;
-    const tile = studio().pipe;
-    ctx.drawImage(tile, this.x - 10, topHeight - 400, 80, 400);
-    ctx.save();
-    ctx.translate(this.x - 10, bottomY);
-    ctx.scale(1, -1);
-    const length = GAME_HEIGHT - GROUND_HEIGHT - bottomY;
-    if (length > 0)
-      ctx.drawImage(tile, 0, 800 - length * 2, 160, length * 2, 0, -length, 80, length);
-    ctx.restore();
+  render(ctx: CanvasRenderingContext2D, view: GateView): void {
+    const x = this.x + this.width / 2;
+    for (const side of [-1, 1] as const) {
+      drawSentinel(
+        ctx,
+        studio().pipe,
+        x,
+        this.gapY + (side * this.gapSize) / 2,
+        side,
+        view,
+        this.passedAt,
+        this.moving,
+      );
+    }
   }
   /** All collision boxes (bodies + caps) for this pipe pair. */
   getHitboxes(): AABB[] {
@@ -83,7 +91,7 @@ export class Pipe {
   }
 
   isOffScreen(): boolean {
-    return this.x + this.width < 0;
+    return this.x + this.width + PIPE_CAP_HITBOX_OVERHANG < 0;
   }
 
   reinit(
@@ -97,7 +105,7 @@ export class Pipe {
     this.x = x;
     this.gapY = gapY;
     this.baseGapY = gapY;
-    this.passed = false;
+    this.passedAt = null;
     this.moving = moving;
     this.oscillationSpeed = oscillationSpeed;
     this.oscillationRange = oscillationRange;

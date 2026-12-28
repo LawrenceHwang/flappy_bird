@@ -1,6 +1,6 @@
 # Flappy Bird
 
-Fly Swift or Ember across a harbor at sunset. Tap to climb, let gravity pull you down, and thread the gaps between the towers. Each clean pass earns a point.
+Fly Swift or Ember across a harbor at sunset. Tap to climb and coast down between the harbor’s armored flight gates. Each clean pass earns a point.
 
 ![Swift above the sunset harbor on the title screen, with Story Mode, Infinite Mode and audio controls](./assets/flappy.png)
 
@@ -9,7 +9,9 @@ Fly Swift or Ember across a harbor at sunset. Tap to climb, let gravity pull you
 - **Story Mode** has 20 levels. Stay airborne for 30 seconds to clear each one. Gaps narrow as the pace picks up, and towers start moving at level 8.
 - **Infinite Mode** lets you chase a high score on Easy, Medium, Hard or Impossible. Collect power-ups to double or triple your score, block one tower collision, slow time or shrink your bird.
 
-![Ember flying through the towers in Story Mode, with the level, score and countdown visible](./assets/flight.jpg)
+Amber lights mark fixed gates and rose lights mark moving ones. A turquoise pulse runs along the armor when you score. Fly through the center for a gold trail. Swift and Ember lower their goggles automatically.
+
+![Ember leaving a turquoise gate with a burst of light behind its wings](./assets/flight.jpg)
 
 ## Controls
 

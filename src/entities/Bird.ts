@@ -63,6 +63,20 @@ export class Bird {
   private bank = 0;
   private bankSpeed = 0;
   private age = 0;
+  private visor = 0;
+  private gateTime = -1;
+  private perfect = false;
+  approachGate(dt: number, distance: number, speed: number) {
+    // Close the goggles shortly before crossing even at the fastest speed.
+    const seconds = distance / (60 * speed);
+    const target = seconds < 0.42 && distance > -42 ? 1 : 0;
+    this.visor = approachExp(this.visor, target, target ? 17 : 10, dt);
+  }
+  crossGate(perfect: boolean) {
+    this.perfect = perfect;
+    this.gateTime = this.age;
+  }
+
   private squashTimer = 0;
   private squashKind: 'stretch' | 'flat' = 'stretch';
   private hoverTime = 0;
@@ -133,7 +147,7 @@ export class Bird {
     this.squashTimer = FLAP_SQUASH_DURATION;
   }
 
-  render(ctx: CanvasRenderingContext2D, scaleFactor: number = 1.0): void {
+  render(ctx: CanvasRenderingContext2D, scaleFactor: number = 1.0, reducedMotion = false): void {
     const k = (this.squashTimer / FLAP_SQUASH_DURATION) ** 2;
     const sx = this.squashKind === 'stretch' ? 1 - 0.12 * k : 1 + 0.16 * k;
     const sy = this.squashKind === 'stretch' ? 1 + 0.16 * k : 1 - 0.14 * k;
@@ -155,6 +169,42 @@ export class Bird {
       ctx.restore();
     }
     ctx.translate(this.centerX, this.centerY);
+    const progress = (this.age - this.gateTime) / 0.54;
+    const flare = this.isAlive && !reducedMotion && progress < 1 ? Math.sin(Math.PI * progress) : 0;
+    if (flare > 0) {
+      ctx.save();
+      ctx.scale(scaleFactor, scaleFactor);
+      ctx.globalCompositeOperation = 'lighter';
+      const accent = this.perfect ? '#ffe086' : '#77fff4';
+      ctx.strokeStyle = accent;
+      for (let i = 0; i < 2; i++) {
+        const size = 14 + progress * (i ? 31 : 23);
+        ctx.beginPath();
+        ctx.ellipse(
+          -10 - progress * (i ? 65 : 44),
+          0,
+          size * 0.32,
+          size,
+          -this.rotation * 0.3,
+          0,
+          2 * Math.PI,
+        );
+        ctx.globalAlpha = flare * (1 - progress) * 0.6;
+        ctx.lineWidth = (1 - progress) * 2;
+        ctx.stroke();
+      }
+      for (let i = 0; i < (this.perfect ? 14 : 7); i++) {
+        const u = ((i * 13) % 17) / 17;
+        const x = -(12 + progress * (35 + u * 80)),
+          y = (i % 2 ? 1 : -1) * Math.sin(i * 4) * (6 + progress * 18);
+        ctx.globalAlpha = flare * (1 - u * 0.6);
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.ellipse(x, y, ((i % 3) + 1) * 2, 0.7 + u * 0.6, -y * 0.012, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     ctx.scale(scaleFactor * sx, scaleFactor * sy);
     studio().bird(
       ctx,
@@ -165,6 +215,8 @@ export class Bird {
       0.06 + this.rotation * 0.12 + this.bank,
       -this.rotation,
       !this.isAlive,
+      flare * (this.perfect ? 1 : 0.4),
+      reducedMotion ? 0 : this.visor,
     );
     ctx.restore();
   }
@@ -207,6 +259,8 @@ export class Bird {
     this.wingAngle = 0;
     this.wingTime = 0;
     this.squashTimer = 0;
+    this.visor = 0;
+    this.gateTime = -1;
     this.age = this.bank = this.bankSpeed = 0;
     this.hoverTime = 0;
   }
